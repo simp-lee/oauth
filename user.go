@@ -2,7 +2,9 @@ package oauth
 
 import (
 	"fmt"
-	"time"
+
+	"github.com/coreos/go-oidc/v3/oidc"
+	"golang.org/x/oauth2"
 )
 
 // User contains the information common amongst most OAuth2 providers.
@@ -21,10 +23,13 @@ type User struct {
 	AvatarURL string `json:"avatar_url,omitempty"`
 	Location  string `json:"location,omitempty"`
 
-	// OAuth tokens
-	AccessToken  string     `json:"access_token"`
-	RefreshToken string     `json:"refresh_token,omitempty"`
-	ExpiresAt    *time.Time `json:"expires_at,omitempty"`
+	// OAuth2 token information
+	Token *oauth2.Token `json:"token"`
+
+	// OIDC-specific information (if available)
+	IDToken     string         `json:"id_token,omitempty"`
+	IDClaims    oidc.IDToken   `json:"-"` // Not serialized, use IDClaimsRaw for JSON
+	IDClaimsRaw map[string]any `json:"id_claims,omitempty"`
 
 	// All the "raw" data from the provider can be found in the `RawData` field.
 	RawData map[string]any `json:"raw_data,omitempty"`
@@ -32,10 +37,10 @@ type User struct {
 
 // IsTokenExpired checks if the user's access token is expired.
 func (u *User) IsTokenExpired() bool {
-	if u.ExpiresAt == nil {
-		return false // No expiration time set
+	if u.Token == nil {
+		return true
 	}
-	return time.Now().After(*u.ExpiresAt)
+	return !u.Token.Valid()
 }
 
 // GetDisplayName returns the best available display name for the user.
@@ -59,54 +64,75 @@ func (u *User) GetDisplayName() string {
 }
 
 // EncryptSensitiveFields encrypts the sensitive user fields using the provided encryption.
+// Only encrypts AccessToken and RefreshToken to avoid potential data loss with Token.Extra fields.
+// ID Token should be stored in User.IDToken field and encrypted there if needed.
 func (u *User) EncryptSensitiveFields(encryption TokenEncryption) error {
-	if encryption == nil {
-		return nil // No encryption provided
+	if encryption == nil || u.Token == nil {
+		return nil // No encryption provided or no token
 	}
 
 	// Encrypt access token
-	if u.AccessToken != "" {
-		encrypted, err := encryption.Encrypt(u.AccessToken)
+	if u.Token.AccessToken != "" {
+		encrypted, err := encryption.Encrypt(u.Token.AccessToken)
 		if err != nil {
 			return fmt.Errorf("failed to encrypt access token: %w", err)
 		}
-		u.AccessToken = encrypted
+		u.Token.AccessToken = encrypted
 	}
 
 	// Encrypt refresh token
-	if u.RefreshToken != "" {
-		encrypted, err := encryption.Encrypt(u.RefreshToken)
+	if u.Token.RefreshToken != "" {
+		encrypted, err := encryption.Encrypt(u.Token.RefreshToken)
 		if err != nil {
 			return fmt.Errorf("failed to encrypt refresh token: %w", err)
 		}
-		u.RefreshToken = encrypted
+		u.Token.RefreshToken = encrypted
+	}
+
+	// Encrypt ID token if present
+	if u.IDToken != "" {
+		encrypted, err := encryption.Encrypt(u.IDToken)
+		if err != nil {
+			return fmt.Errorf("failed to encrypt ID token: %w", err)
+		}
+		u.IDToken = encrypted
 	}
 
 	return nil
 }
 
 // DecryptSensitiveFields decrypts the sensitive user fields using the provided encryption.
+// Only decrypts AccessToken and RefreshToken to avoid potential data loss with Token.Extra fields.
 func (u *User) DecryptSensitiveFields(encryption TokenEncryption) error {
-	if encryption == nil {
-		return nil // No encryption provided
+	if encryption == nil || u.Token == nil {
+		return nil // No encryption provided or no token
 	}
 
 	// Decrypt access token
-	if u.AccessToken != "" {
-		decrypted, err := encryption.Decrypt(u.AccessToken)
+	if u.Token.AccessToken != "" {
+		decrypted, err := encryption.Decrypt(u.Token.AccessToken)
 		if err != nil {
 			return fmt.Errorf("failed to decrypt access token: %w", err)
 		}
-		u.AccessToken = decrypted
+		u.Token.AccessToken = decrypted
 	}
 
 	// Decrypt refresh token
-	if u.RefreshToken != "" {
-		decrypted, err := encryption.Decrypt(u.RefreshToken)
+	if u.Token.RefreshToken != "" {
+		decrypted, err := encryption.Decrypt(u.Token.RefreshToken)
 		if err != nil {
 			return fmt.Errorf("failed to decrypt refresh token: %w", err)
 		}
-		u.RefreshToken = decrypted
+		u.Token.RefreshToken = decrypted
+	}
+
+	// Decrypt ID token if present
+	if u.IDToken != "" {
+		decrypted, err := encryption.Decrypt(u.IDToken)
+		if err != nil {
+			return fmt.Errorf("failed to decrypt ID token: %w", err)
+		}
+		u.IDToken = decrypted
 	}
 
 	return nil

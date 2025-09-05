@@ -23,7 +23,10 @@ func TestRedisStore(t *testing.T) {
 	}
 	defer client.Close()
 
-	store := NewRedis(client, ctx)
+	store, err := NewRedis(client, ctx)
+	if err != nil {
+		t.Fatalf("NewRedis() failed: %v", err)
+	}
 	defer store.Close()
 
 	// Test basic Set/Get operations
@@ -95,7 +98,10 @@ func TestRedisStoreWithExpiration(t *testing.T) {
 	}
 	defer client.Close()
 
-	store := NewRedis(client, ctx)
+	store, err := NewRedis(client, ctx)
+	if err != nil {
+		t.Fatalf("NewRedis() failed: %v", err)
+	}
 	defer store.Close()
 
 	// Test expiration
@@ -125,7 +131,10 @@ func TestNewRedis(t *testing.T) {
 	client := redis.NewClient(&redis.Options{Addr: "localhost:6379"})
 	ctx := context.Background()
 
-	store := NewRedis(client, ctx)
+	store, err := NewRedis(client, ctx)
+	if err != nil {
+		t.Fatalf("NewRedis() failed: %v", err)
+	}
 
 	if store == nil {
 		t.Error("NewRedis() should return a store")
@@ -152,20 +161,12 @@ func TestNewRedis(t *testing.T) {
 func TestNewRedisWithNilClient(t *testing.T) {
 	ctx := context.Background()
 
-	// Test with nil client - should not panic
-	store := NewRedis(nil, ctx)
-
-	if store == nil {
-		t.Error("NewRedis() should return a store even with nil client")
-		return
+	// Test with nil client - should return error
+	store, err := NewRedis(nil, ctx)
+	if err == nil {
+		t.Error("NewRedis() with nil client should return error")
 	}
-
-	// Test that the store implements the Store interface
-	var _ Store = store
-
-	// Test Close with nil client should not panic
-	err := store.Close()
-	if err != nil {
-		t.Errorf("Close() with nil client should not error: %v", err)
+	if store != nil {
+		t.Error("NewRedis() with nil client should return nil store")
 	}
 }

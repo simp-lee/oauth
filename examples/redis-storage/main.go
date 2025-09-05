@@ -30,7 +30,10 @@ func main() {
 		Password: os.Getenv("REDIS_PASSWORD"),
 		DB:       0,
 	})
-	store := sessionstore.NewRedis(rdb, context.Background())
+	store, err := sessionstore.NewRedis(rdb, context.Background())
+	if err != nil {
+		log.Fatalf("Failed to create Redis store: %v", err)
+	}
 
 	svc, err := oauth.NewService(cfg, store)
 	if err != nil {
@@ -48,7 +51,7 @@ func main() {
 	})
 
 	http.HandleFunc("/auth/callback/wechat", func(w http.ResponseWriter, r *http.Request) {
-		user, err := svc.CompleteAuth(r.Context(), "wechat", r.URL.Query())
+		user, err := svc.CompleteAuth(r.Context(), r.URL.Query())
 		if err != nil {
 			http.Error(w, err.Error(), 400)
 			return

@@ -3,250 +3,119 @@ package oauth
 import (
 	"context"
 	"fmt"
-	"net/http"
-	"time"
+	"strings"
+
+	"github.com/coreos/go-oidc/v3/oidc"
+	"golang.org/x/oauth2"
 )
 
-// Provider needs to be implemented for each 3rd party authentication provider
-// e.g. Facebook, Twitter, etc...
+// Provider defines the interface for OAuth2 and OIDC providers.
+// This unified interface reduces complexity by combining OAuth2 and OIDC capabilities.
 type Provider interface {
-	// Name returns the name of the provider.
+	// Name returns the provider name (e.g., "google", "github", "wechat")
 	Name() string
 
-	// BeginAuth starts the OAuth authentication process.
-	BeginAuth(ctx context.Context, state string) (Session, error)
+	// OAuth2Config returns the oauth2.Config for this provider
+	OAuth2Config() *oauth2.Config
 
-	// FetchUser retrieves user information after successful authentication.
-	FetchUser(ctx context.Context, session Session) (*User, error)
+	// FetchUser retrieves user information using the OAuth2 token
+	FetchUser(ctx context.Context, token *oauth2.Token) (*User, error)
 
-	// RefreshToken get new access token based on the refresh token.
-	RefreshToken(ctx context.Context, refreshToken string) (*Token, error)
+	// OIDCProvider returns the OIDC provider (if supported), nil otherwise
+	OIDCProvider() *oidc.Provider
 
-	// SetCallbackURL sets the callback URL for this provider.
-	SetCallbackURL(url string)
-
-	// UnmarshalSession creates a session from marshaled data.
-	UnmarshalSession(data string) (Session, error)
+	// ValidateIDToken validates OIDC ID token and returns claims (if OIDC is supported)
+	ValidateIDToken(ctx context.Context, idToken string) (oidc.IDToken, error)
 }
 
-// OIDCProvider extends Provider interface to support OpenID Connect.
-// Providers that implement this interface can provide enhanced OIDC features
-// like ID Token validation and OIDC-compliant user information.
-type OIDCProvider interface {
-	Provider
-
-	// BeginOIDCAuth starts OIDC authentication with nonce support.
-	BeginOIDCAuth(ctx context.Context, state string, nonce string) (Session, error)
-
-	// FetchOIDCUser retrieves OIDC-enhanced user information including ID Token claims.
-	// Falls back to standard FetchUser if OIDC features are not available.
-	FetchOIDCUser(ctx context.Context, session Session) (*OIDCUser, error)
-
-	// ValidateIDToken validates an OIDC ID Token and returns the claims.
-	ValidateIDToken(ctx context.Context, idToken string, nonce string) (*IDTokenClaims, error)
-
-	// GetDiscoveryDocument retrieves the OIDC discovery document.
-	GetDiscoveryDocument(ctx context.Context) (*DiscoveryDocument, error)
-
-	// GetJWKS retrieves the JSON Web Key Set for token validation.
-	GetJWKS(ctx context.Context) (*JSONWebKeySet, error)
+// BaseProvider provides common functionality for OAuth2 providers
+type BaseProvider struct {
+	name         string
+	oauth2Config *oauth2.Config
+	oidcProvider *oidc.Provider // nil if OIDC not supported
 }
 
-// HTTPClientAware is an optional extension that a Provider may implement to
-// receive a shared *http.Client from the Service. This allows centralizing
-// HTTP timeouts, transports, and proxy settings via Config.HTTPClient/HTTPTimeout
-// while keeping the Provider interface stable.
-type HTTPClientAware interface {
-	SetHTTPClient(client *http.Client)
-}
-
-// Token represents OAuth tokens.
-type Token struct {
-	AccessToken  string     `json:"access_token"`
-	RefreshToken string     `json:"refresh_token,omitempty"`
-	TokenType    string     `json:"token_type,omitempty"`
-	ExpiresIn    int        `json:"expires_in,omitempty"`
-	ExpiresAt    *time.Time `json:"expires_at,omitempty"`
-	Scope        string     `json:"scope,omitempty"`
-}
-
-// IsExpired checks if the token is expired.
-func (t *Token) IsExpired() bool {
-	if t.ExpiresAt == nil {
-		return false // No expiration time set
-	}
-	return time.Now().After(*t.ExpiresAt)
-}
-
-// Valid checks if the token is valid (has access token and not expired).
-func (t *Token) Valid() bool {
-	return t.AccessToken != "" && !t.IsExpired()
-}
-
-// EncryptSensitiveFields encrypts the sensitive token fields using the provided encryption.
-func (t *Token) EncryptSensitiveFields(encryption TokenEncryption) error {
-	if encryption == nil {
-		return nil // No encryption provided
+// NewProvider creates a new provider with optional OIDC support.
+// If no oidcProvider is provided, only OAuth2 functionality will be available.
+func NewProvider(name string, config *oauth2.Config, oidcProvider ...*oidc.Provider) *BaseProvider {
+	bp := &BaseProvider{
+		name:         name,
+		oauth2Config: config,
 	}
 
-	// Encrypt access token
-	if t.AccessToken != "" {
-		encrypted, err := encryption.Encrypt(t.AccessToken)
-		if err != nil {
-			return fmt.Errorf("failed to encrypt access token: %w", err)
-		}
-		t.AccessToken = encrypted
+	// Set OIDC provider if provided
+	if len(oidcProvider) > 0 && oidcProvider[0] != nil {
+		bp.oidcProvider = oidcProvider[0]
 	}
 
-	// Encrypt refresh token
-	if t.RefreshToken != "" {
-		encrypted, err := encryption.Encrypt(t.RefreshToken)
-		if err != nil {
-			return fmt.Errorf("failed to encrypt refresh token: %w", err)
-		}
-		t.RefreshToken = encrypted
-	}
-
-	return nil
+	return bp
 }
 
-// DecryptSensitiveFields decrypts the sensitive token fields using the provided encryption.
-func (t *Token) DecryptSensitiveFields(encryption TokenEncryption) error {
-	if encryption == nil {
-		return nil // No encryption provided
-	}
-
-	// Decrypt access token
-	if t.AccessToken != "" {
-		decrypted, err := encryption.Decrypt(t.AccessToken)
-		if err != nil {
-			return fmt.Errorf("failed to decrypt access token: %w", err)
-		}
-		t.AccessToken = decrypted
-	}
-
-	// Decrypt refresh token
-	if t.RefreshToken != "" {
-		decrypted, err := encryption.Decrypt(t.RefreshToken)
-		if err != nil {
-			return fmt.Errorf("failed to decrypt refresh token: %w", err)
-		}
-		t.RefreshToken = decrypted
-	}
-
-	return nil
+// Name returns the provider name
+func (bp *BaseProvider) Name() string {
+	return bp.name
 }
 
-// ProviderConfig holds configuration for a specific OAuth provider.
-// Optional fields use standard `omitempty` JSON tags for clean serialization.
+// OAuth2Config returns the OAuth2 configuration
+func (bp *BaseProvider) OAuth2Config() *oauth2.Config {
+	return bp.oauth2Config
+}
+
+// OIDCProvider returns the OIDC provider
+func (bp *BaseProvider) OIDCProvider() *oidc.Provider {
+	return bp.oidcProvider
+}
+
+// ValidateIDToken validates an OIDC ID token
+func (bp *BaseProvider) ValidateIDToken(ctx context.Context, idToken string) (oidc.IDToken, error) {
+	if bp.oidcProvider == nil {
+		return oidc.IDToken{}, ErrOIDCNotSupported
+	}
+
+	verifier := bp.oidcProvider.Verifier(&oidc.Config{
+		ClientID: bp.oauth2Config.ClientID,
+	})
+
+	token, err := verifier.Verify(ctx, idToken)
+	if err != nil {
+		return oidc.IDToken{}, err
+	}
+	return *token, nil
+}
+
+// ProviderConfig holds configuration for creating providers
 type ProviderConfig struct {
-	// Type allows using an alias key in Config.Providers while selecting a built-in provider by type (e.g., "wechat").
-	// If empty, the map key will be used as the provider type.
-	Type         string            `json:"type,omitempty"`
+	Name         string            `json:"name"` // Instance name for registration (e.g., "my-google-auth")
+	Type         string            `json:"type"` // Provider type (e.g., "google", "github", "generic-oidc")
 	ClientID     string            `json:"client_id"`
 	ClientSecret string            `json:"client_secret"`
 	Scopes       []string          `json:"scopes,omitempty"`
-	AuthURL      string            `json:"auth_url,omitempty"`
-	TokenURL     string            `json:"token_url,omitempty"`
-	UserInfoURL  string            `json:"user_info_url,omitempty"`
-	Extra        map[string]string `json:"extra,omitempty"`
+	RedirectURL  string            `json:"redirect_url,omitempty"`
+	AuthURL      string            `json:"auth_url,omitempty"`      // Custom auth URL (for non-standard providers)
+	TokenURL     string            `json:"token_url,omitempty"`     // Custom token URL
+	UserInfoURL  string            `json:"user_info_url,omitempty"` // Custom userinfo URL
+	IssuerURL    string            `json:"issuer_url,omitempty"`    // OIDC issuer URL
+	Extra        map[string]string `json:"extra,omitempty"`         // Provider-specific options (e.g., WeChat language setting)
 }
 
-// OIDC-specific structures
+// CreateProvider creates a provider instance from config.
+// This is a public function that allows external users to create providers
+// with consistent context usage.
+func CreateProvider(ctx context.Context, config ProviderConfig) (Provider, error) {
+	// Determine provider type - fallback to Name for backward compatibility
+	providerType := config.Type
+	if providerType == "" {
+		providerType = config.Name
+	}
 
-// OIDCUser extends User with OIDC-specific information
-type OIDCUser struct {
-	*User                   // Embed standard User
-	IDToken  string         `json:"id_token,omitempty"`
-	IDClaims *IDTokenClaims `json:"id_claims,omitempty"`
-	Subject  string         `json:"subject,omitempty"`  // OIDC sub claim
-	Verified bool           `json:"verified,omitempty"` // Email verification status
-}
-
-// IDTokenClaims represents OIDC ID Token claims
-type IDTokenClaims struct {
-	// Required standard claims
-	Sub string `json:"sub"` // Subject Identifier
-	Aud string `json:"aud"` // Audience
-	Iss string `json:"iss"` // Issuer
-	Exp int64  `json:"exp"` // Expiration Time
-	Iat int64  `json:"iat"` // Issued At
-
-	// Optional standard claims
-	Nonce  string `json:"nonce,omitempty"`
-	AtHash string `json:"at_hash,omitempty"` // Access Token hash
-	CHash  string `json:"c_hash,omitempty"`  // Code hash
-
-	// User information claims
-	Name              string `json:"name,omitempty"`
-	GivenName         string `json:"given_name,omitempty"`
-	FamilyName        string `json:"family_name,omitempty"`
-	MiddleName        string `json:"middle_name,omitempty"`
-	Nickname          string `json:"nickname,omitempty"`
-	PreferredUsername string `json:"preferred_username,omitempty"`
-	Profile           string `json:"profile,omitempty"`
-	Picture           string `json:"picture,omitempty"`
-	Website           string `json:"website,omitempty"`
-	Email             string `json:"email,omitempty"`
-	EmailVerified     bool   `json:"email_verified,omitempty"`
-	Gender            string `json:"gender,omitempty"`
-	Birthdate         string `json:"birthdate,omitempty"`
-	Zoneinfo          string `json:"zoneinfo,omitempty"`
-	Locale            string `json:"locale,omitempty"`
-	PhoneNumber       string `json:"phone_number,omitempty"`
-	PhoneVerified     bool   `json:"phone_number_verified,omitempty"`
-
-	// Address information
-	Address *AddressClaim `json:"address,omitempty"`
-
-	// Updated time
-	UpdatedAt int64 `json:"updated_at,omitempty"`
-
-	// Additional custom claims
-	Extra map[string]interface{} `json:"extra,omitempty"`
-}
-
-// AddressClaim represents OIDC address claim structure
-type AddressClaim struct {
-	Formatted     string `json:"formatted,omitempty"`
-	StreetAddress string `json:"street_address,omitempty"`
-	Locality      string `json:"locality,omitempty"`
-	Region        string `json:"region,omitempty"`
-	PostalCode    string `json:"postal_code,omitempty"`
-	Country       string `json:"country,omitempty"`
-}
-
-// DiscoveryDocument represents OIDC Discovery document
-type DiscoveryDocument struct {
-	Issuer                            string   `json:"issuer"`
-	AuthorizationEndpoint             string   `json:"authorization_endpoint"`
-	TokenEndpoint                     string   `json:"token_endpoint"`
-	UserInfoEndpoint                  string   `json:"userinfo_endpoint"`
-	JWKSEndpoint                      string   `json:"jwks_uri"`
-	RegistrationEndpoint              string   `json:"registration_endpoint,omitempty"`
-	ResponseTypesSupported            []string `json:"response_types_supported"`
-	SubjectTypesSupported             []string `json:"subject_types_supported"`
-	IDTokenSigningAlgValuesSupported  []string `json:"id_token_signing_alg_values_supported"`
-	ScopesSupported                   []string `json:"scopes_supported,omitempty"`
-	TokenEndpointAuthMethodsSupported []string `json:"token_endpoint_auth_methods_supported,omitempty"`
-	ClaimsSupported                   []string `json:"claims_supported,omitempty"`
-	CodeChallengeMethodsSupported     []string `json:"code_challenge_methods_supported,omitempty"`
-}
-
-// JSONWebKeySet represents a JSON Web Key Set
-type JSONWebKeySet struct {
-	Keys []JSONWebKey `json:"keys"`
-}
-
-// JSONWebKey represents a JSON Web Key
-type JSONWebKey struct {
-	Kty string `json:"kty"`
-	Use string `json:"use,omitempty"`
-	Kid string `json:"kid,omitempty"`
-	Alg string `json:"alg,omitempty"`
-	N   string `json:"n,omitempty"`
-	E   string `json:"e,omitempty"`
-	X   string `json:"x,omitempty"`
-	Y   string `json:"y,omitempty"`
-	Crv string `json:"crv,omitempty"`
+	switch strings.ToLower(providerType) {
+	case "google":
+		return NewGoogleProvider(ctx, config)
+	case "github":
+		return NewGitHubProvider(ctx, config)
+	case "generic-oidc", "oidc":
+		return NewGenericOIDCProvider(ctx, config)
+	default:
+		return nil, fmt.Errorf("provider type '%s' not supported", providerType)
+	}
 }

@@ -5,8 +5,8 @@ import (
 	"html/template"
 	"log"
 	"net/http"
-	"os"
 	"net/url"
+	"os"
 	"time"
 
 	"github.com/simp-lee/oauth"
@@ -65,7 +65,7 @@ func main() {
 	})
 
 	http.HandleFunc("/auth/callback/wechat", func(w http.ResponseWriter, r *http.Request) {
-		user, err := svc.CompleteAuth(r.Context(), "wechat", r.URL.Query())
+		user, err := svc.CompleteAuth(r.Context(), r.URL.Query())
 		if err != nil {
 			// Redirect to error page with message
 			http.Redirect(w, r, "/error?msg="+urlQuery(err.Error()), http.StatusFound)

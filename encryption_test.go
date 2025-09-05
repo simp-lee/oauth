@@ -3,190 +3,107 @@ package oauth
 import (
 	"testing"
 	"time"
+
+	"golang.org/x/oauth2"
 )
 
 func TestAESTokenEncryption(t *testing.T) {
 	key := "test-key-for-encryption-32chars"
-	encryption := NewAESTokenEncryptionFromString(key)
+	enc := NewAESTokenEncryptionFromString(key)
 
-	t.Run("Encrypt and decrypt token", func(t *testing.T) {
-		original := "test-access-token-123456789"
-
-		// Test encryption
-		encrypted, err := encryption.Encrypt(original)
+	t.Run("encrypt/decrypt round trip", func(t *testing.T) {
+		plain := "test-access-token-123456789"
+		cipher, err := enc.Encrypt(plain)
 		if err != nil {
-			t.Fatalf("Encryption failed: %v", err)
+			t.Fatalf("encrypt failed: %v", err)
 		}
-
-		// Verify it's actually encrypted
-		if encrypted == original {
-			t.Error("Token was not encrypted")
+		if cipher == plain {
+			t.Fatal("ciphertext equals plaintext")
 		}
-
-		// Test decryption
-		decrypted, err := encryption.Decrypt(encrypted)
+		back, err := enc.Decrypt(cipher)
 		if err != nil {
-			t.Fatalf("Decryption failed: %v", err)
+			t.Fatalf("decrypt failed: %v", err)
 		}
-
-		// Verify decryption result
-		if decrypted != original {
-			t.Errorf("Expected %s, got %s", original, decrypted)
+		if back != plain {
+			t.Fatalf("expected %s got %s", plain, back)
 		}
 	})
 
-	t.Run("Empty string handling", func(t *testing.T) {
-		encrypted, err := encryption.Encrypt("")
+	t.Run("empty string passthrough", func(t *testing.T) {
+		c, err := enc.Encrypt("")
 		if err != nil {
-			t.Fatalf("Empty string encryption failed: %v", err)
+			t.Fatalf("encrypt empty: %v", err)
 		}
-
-		if encrypted != "" {
-			t.Error("Empty string should remain empty")
+		if c != "" {
+			t.Errorf("expected empty ciphertext, got %q", c)
 		}
-
-		decrypted, err := encryption.Decrypt("")
+		p, err := enc.Decrypt("")
 		if err != nil {
-			t.Fatalf("Empty string decryption failed: %v", err)
+			t.Fatalf("decrypt empty: %v", err)
 		}
-
-		if decrypted != "" {
-			t.Error("Empty string should remain empty")
+		if p != "" {
+			t.Errorf("expected empty plaintext, got %q", p)
 		}
 	})
 }
 
 func TestNoOpTokenEncryption(t *testing.T) {
-	encryption := NewNoOpTokenEncryption()
-
-	original := "test-token"
-
-	encrypted, err := encryption.Encrypt(original)
-	if err != nil {
-		t.Fatalf("NoOp encryption failed: %v", err)
+	enc := NewNoOpTokenEncryption()
+	plain := "token"
+	cipher, _ := enc.Encrypt(plain)
+	if cipher != plain {
+		t.Fatalf("noop encrypt modified value")
 	}
-
-	if encrypted != original {
-		t.Errorf("NoOp encryption should return original: expected %s, got %s", original, encrypted)
-	}
-
-	decrypted, err := encryption.Decrypt(encrypted)
-	if err != nil {
-		t.Fatalf("NoOp decryption failed: %v", err)
-	}
-
-	if decrypted != original {
-		t.Errorf("NoOp decryption should return original: expected %s, got %s", original, decrypted)
+	back, _ := enc.Decrypt(cipher)
+	if back != plain {
+		t.Fatalf("noop decrypt modified value")
 	}
 }
 
-func TestTokenEncryptDecryptSensitiveFields(t *testing.T) {
-	encryption := NewAESTokenEncryptionFromString("test-key-for-token-encryption32")
+func TestUserTokenSensitiveFieldEncryption(t *testing.T) {
+	enc := NewAESTokenEncryptionFromString("key-for-user-token-encryption-32")
+	expiry := time.Now().Add(time.Hour)
+	baseTok := &oauth2.Token{AccessToken: "acc-token", RefreshToken: "ref-token", TokenType: "Bearer", Expiry: expiry}
 
-	// Create a test token
-	expiresAt := time.Now().Add(time.Hour)
-	token := &Token{
-		AccessToken:  "test-access-token",
-		RefreshToken: "test-refresh-token",
-		TokenType:    "Bearer",
-		ExpiresIn:    3600,
-		ExpiresAt:    &expiresAt,
-		Scope:        "read write",
-	}
-
-	// Store original values
-	originalAccess := token.AccessToken
-	originalRefresh := token.RefreshToken
-
-	// Test encryption
-	err := token.EncryptSensitiveFields(encryption)
-	if err != nil {
-		t.Fatalf("Token encryption failed: %v", err)
-	}
-
-	// Verify tokens are encrypted
-	if token.AccessToken == originalAccess {
-		t.Error("Access token was not encrypted")
-	}
-	if token.RefreshToken == originalRefresh {
-		t.Error("Refresh token was not encrypted")
-	}
-
-	// Verify non-sensitive fields are unchanged
-	if token.TokenType != "Bearer" {
-		t.Error("Token type should not be encrypted")
-	}
-	if token.ExpiresIn != 3600 {
-		t.Error("ExpiresIn should not be encrypted")
-	}
-
-	// Test decryption
-	err = token.DecryptSensitiveFields(encryption)
-	if err != nil {
-		t.Fatalf("Token decryption failed: %v", err)
-	}
-
-	// Verify tokens are decrypted back to original
-	if token.AccessToken != originalAccess {
-		t.Errorf("Access token decryption failed: expected %s, got %s", originalAccess, token.AccessToken)
-	}
-	if token.RefreshToken != originalRefresh {
-		t.Errorf("Refresh token decryption failed: expected %s, got %s", originalRefresh, token.RefreshToken)
-	}
-}
-
-func TestUserEncryptDecryptSensitiveFields(t *testing.T) {
-	encryption := NewAESTokenEncryptionFromString("test-key-for-user-encryption-32")
-
-	// Create a test user
-	expiresAt := time.Now().Add(time.Hour)
 	user := &User{
-		Provider:     "wechat",
-		UserID:       "test-user-123",
-		Email:        "test@example.com",
-		Name:         "Test User",
-		AccessToken:  "test-access-token",
-		RefreshToken: "test-refresh-token",
-		ExpiresAt:    &expiresAt,
+		Provider: "github",
+		UserID:   "u1",
+		Token:    baseTok,
+		IDToken:  "id-token-123", // Store ID token separately now
 	}
 
-	// Store original values
-	originalAccess := user.AccessToken
-	originalRefresh := user.RefreshToken
+	// Capture originals
+	origAccess := user.Token.AccessToken
+	origRefresh := user.Token.RefreshToken
+	origIDToken := user.IDToken
 
-	// Test encryption
-	err := user.EncryptSensitiveFields(encryption)
-	if err != nil {
-		t.Fatalf("User encryption failed: %v", err)
-	}
-
-	// Verify tokens are encrypted
-	if user.AccessToken == originalAccess {
-		t.Error("Access token was not encrypted")
-	}
-	if user.RefreshToken == originalRefresh {
-		t.Error("Refresh token was not encrypted")
+	if err := user.EncryptSensitiveFields(enc); err != nil {
+		t.Fatalf("encrypt user: %v", err)
 	}
 
-	// Verify non-sensitive fields are unchanged
-	if user.Provider != "wechat" {
-		t.Error("Provider should not be encrypted")
+	// Verify encryption worked
+	if user.Token.AccessToken == origAccess {
+		t.Error("access token not encrypted")
 	}
-	if user.Name != "Test User" {
-		t.Error("Name should not be encrypted")
+	if user.Token.RefreshToken == origRefresh {
+		t.Error("refresh token not encrypted")
 	}
-
-	// Test decryption
-	err = user.DecryptSensitiveFields(encryption)
-	if err != nil {
-		t.Fatalf("User decryption failed: %v", err)
+	if user.IDToken == origIDToken {
+		t.Error("ID token not encrypted")
 	}
 
-	// Verify tokens are decrypted back to original
-	if user.AccessToken != originalAccess {
-		t.Errorf("Access token decryption failed: expected %s, got %s", originalAccess, user.AccessToken)
+	// Decrypt and verify
+	if err := user.DecryptSensitiveFields(enc); err != nil {
+		t.Fatalf("decrypt user: %v", err)
 	}
-	if user.RefreshToken != originalRefresh {
-		t.Errorf("Refresh token decryption failed: expected %s, got %s", originalRefresh, user.RefreshToken)
+
+	if user.Token.AccessToken != origAccess {
+		t.Error("access token decrypt mismatch")
+	}
+	if user.Token.RefreshToken != origRefresh {
+		t.Error("refresh token decrypt mismatch")
+	}
+	if user.IDToken != origIDToken {
+		t.Error("ID token decrypt mismatch")
 	}
 }

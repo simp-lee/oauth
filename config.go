@@ -4,6 +4,7 @@ import (
 	"errors"
 	"fmt"
 	"net/url"
+	"slices"
 	"strings"
 )
 
@@ -13,19 +14,19 @@ func ValidateConfig(config *Config) error {
 		return NewConfigError("config", "cannot be nil")
 	}
 
-	if config.BaseURL == "" {
-		return NewConfigError("base_url", "is required")
-	}
+	// BaseURL can be empty for development/testing scenarios
+	// buildCallbackURL will handle localhost fallback
+	if config.BaseURL != "" {
+		// Validate BaseURL format if provided
+		parsedURL, err := url.Parse(config.BaseURL)
+		if err != nil {
+			return NewConfigError("base_url", fmt.Sprintf("invalid URL format: %v", err))
+		}
 
-	// Validate BaseURL format
-	parsedURL, err := url.Parse(config.BaseURL)
-	if err != nil {
-		return NewConfigError("base_url", fmt.Sprintf("invalid URL format: %v", err))
-	}
-
-	// Check that parsed URL has a scheme and host
-	if parsedURL.Scheme == "" || parsedURL.Host == "" {
-		return NewConfigError("base_url", "must be a valid absolute URL with scheme and host")
+		// Check that parsed URL has a scheme and host
+		if parsedURL.Scheme == "" || parsedURL.Host == "" {
+			return NewConfigError("base_url", "must be a valid absolute URL with scheme and host")
+		}
 	}
 
 	if config.CallbackPath == "" {
@@ -94,9 +95,17 @@ func validateProviderConfig(name string, config ProviderConfig) error {
 		return NewConfigError("client_id", "is required")
 	}
 
-	if config.ClientSecret == "" {
-		return NewConfigError("client_secret", "is required")
+	// Validate provider type if specified (otherwise falls back to name for backward compatibility)
+	if config.Type != "" {
+		validTypes := []string{"google", "github", "generic-oidc", "oidc"}
+		isValid := slices.Contains(validTypes, strings.ToLower(config.Type))
+		if !isValid {
+			return NewConfigError("type", fmt.Sprintf("must be one of: %s", strings.Join(validTypes, ", ")))
+		}
 	}
+
+	// ClientSecret is optional for PKCE flows (public clients like SPAs)
+	// Leave validation to the provider
 
 	// Validate custom URLs if provided
 	if config.AuthURL != "" {
@@ -115,6 +124,23 @@ func validateProviderConfig(name string, config ProviderConfig) error {
 		if err := validateURL(config.UserInfoURL); err != nil {
 			return NewConfigError("user_info_url", err.Error())
 		}
+	}
+
+	// Validate IssuerURL for OIDC providers
+	if config.IssuerURL != "" {
+		if err := validateURL(config.IssuerURL); err != nil {
+			return NewConfigError("issuer_url", err.Error())
+		}
+	}
+
+	// Validate relationship between Type and IssuerURL
+	providerType := strings.ToLower(config.Type)
+	if providerType == "" {
+		providerType = strings.ToLower(name) // fallback to name
+	}
+
+	if (providerType == "generic-oidc" || providerType == "oidc") && config.IssuerURL == "" {
+		return NewConfigError("issuer_url", "is required for generic OIDC providers")
 	}
 
 	return nil

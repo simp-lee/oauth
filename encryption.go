@@ -70,8 +70,8 @@ func (e *AESTokenEncryption) Encrypt(plaintext string) (string, error) {
 	// Encrypt the plaintext
 	ciphertext := gcm.Seal(nonce, nonce, []byte(plaintext), nil)
 
-	// Return base64-encoded result
-	return base64.StdEncoding.EncodeToString(ciphertext), nil
+	// Return base64-encoded result (RawURLEncoding for URL-safe tokens)
+	return base64.RawURLEncoding.EncodeToString(ciphertext), nil
 }
 
 // Decrypt decrypts a base64-encoded ciphertext using AES-256-GCM.
@@ -80,8 +80,8 @@ func (e *AESTokenEncryption) Decrypt(ciphertext string) (string, error) {
 		return "", nil // Don't decrypt empty strings
 	}
 
-	// Decode from base64
-	data, err := base64.StdEncoding.DecodeString(ciphertext)
+	// Decode from base64 (RawURLEncoding for URL-safe tokens)
+	data, err := base64.RawURLEncoding.DecodeString(ciphertext)
 	if err != nil {
 		return "", fmt.Errorf("failed to decode base64: %w", err)
 	}

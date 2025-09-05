@@ -2,6 +2,7 @@ package sessionstore
 
 import (
 	"context"
+	"fmt"
 	"time"
 
 	"github.com/redis/go-redis/v9"
@@ -16,19 +17,26 @@ type Redis struct {
 
 // NewRedis creates a new Redis-based store using go-redis client.
 // This is the recommended Redis store for OAuth sessions.
+// Returns an error if client is nil to prevent configuration errors.
 //
 // Example:
 //
 //	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 //	defer cancel()
 //	rdb := redis.NewClient(&redis.Options{Addr: "localhost:6379"})
-//	store := sessionstore.NewRedis(rdb, ctx)
+//	store, err := sessionstore.NewRedis(rdb, ctx)
+//	if err != nil {
+//		log.Fatal(err)
+//	}
 //	service, _ := oauth.NewService(config, store)
-func NewRedis(client *redis.Client, ctx context.Context) *Redis {
+func NewRedis(client *redis.Client, ctx context.Context) (*Redis, error) {
+	if client == nil {
+		return nil, fmt.Errorf("redis client cannot be nil")
+	}
 	return &Redis{
 		client: client,
 		ctx:    ctx,
-	}
+	}, nil
 }
 
 // Set stores a value with the specified TTL.

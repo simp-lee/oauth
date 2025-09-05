@@ -1,8 +1,6 @@
 package oauth
 
 import (
-	"fmt"
-	"net/url"
 	"time"
 )
 
@@ -25,9 +23,11 @@ func (c *Config) AddProvider(name, clientID, clientSecret string, scopes ...stri
 		c.Providers = make(map[string]ProviderConfig)
 	}
 	c.Providers[name] = ProviderConfig{
+		Name:         name,
 		ClientID:     clientID,
 		ClientSecret: clientSecret,
 		Scopes:       scopes,
+		// Type will be set by autoRegisterBuiltinProviders if not specified
 	}
 }
 
@@ -40,13 +40,4 @@ func (c *Config) EnableTokenEncryption(key string) {
 // SetHTTPTimeout sets the HTTP request timeout.
 func (c *Config) SetHTTPTimeout(timeout time.Duration) {
 	c.HTTPTimeout = timeout
-}
-
-// ParseCallbackParams is a utility function to parse callback parameters from a URL.
-func ParseCallbackParams(callbackURL string) (url.Values, error) {
-	u, err := url.Parse(callbackURL)
-	if err != nil {
-		return nil, fmt.Errorf("invalid callback URL: %w", err)
-	}
-	return u.Query(), nil
 }

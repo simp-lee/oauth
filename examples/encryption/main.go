@@ -36,16 +36,20 @@ func main() {
 	})
 
 	http.HandleFunc("/auth/callback/wechat", func(w http.ResponseWriter, r *http.Request) {
-		user, err := svc.CompleteAuth(r.Context(), "wechat", r.URL.Query())
+		user, err := svc.CompleteAuth(r.Context(), r.URL.Query())
 		if err != nil {
 			http.Error(w, err.Error(), 400)
 			return
 		}
 
 		// Decrypt tokens for immediate usage (e.g., calling provider APIs)
-		if err := svc.DecryptUserTokens(user); err != nil {
-			http.Error(w, err.Error(), 500)
-			return
+		// Note: We now decrypt directly using the user's method
+		if svc.IsEncryptionEnabled() {
+			encryption := oauth.NewAESTokenEncryptionFromString("32-byte-key-for-encryption-demo")
+			if err := user.DecryptSensitiveFields(encryption); err != nil {
+				http.Error(w, err.Error(), 500)
+				return
+			}
 		}
 
 		w.Header().Set("Content-Type", "application/json")

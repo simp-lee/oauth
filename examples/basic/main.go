@@ -7,17 +7,16 @@ import (
 	"os"
 
 	"github.com/simp-lee/oauth"
-	_ "github.com/simp-lee/oauth/providers/wechat" // register WeChat provider
 )
 
-// Basic example: WeChat QR login with in-memory store and no encryption.
+// Basic example: Google OAuth2/OIDC login with in-memory store and no encryption.
 func main() {
 	// BaseURL must be the public base URL of your app
 	cfg := oauth.DefaultConfig("http://localhost:8080")
-	cfg.AddProvider("wechat",
-		getEnv("WECHAT_APP_ID", "your-wechat-app-id"),
-		getEnv("WECHAT_APP_SECRET", "your-wechat-app-secret"),
-		"snsapi_login",
+	cfg.AddProvider("google",
+		getEnv("GOOGLE_CLIENT_ID", "your-google-client-id"),
+		getEnv("GOOGLE_CLIENT_SECRET", "your-google-client-secret"),
+		"openid", "profile", "email",
 	)
 
 	svc, err := oauth.NewService(cfg)
@@ -28,7 +27,7 @@ func main() {
 
 	// Start flow: redirect user to provider auth URL
 	http.HandleFunc("/login", func(w http.ResponseWriter, r *http.Request) {
-		url, err := svc.BeginAuth(r.Context(), "wechat")
+		url, err := svc.BeginAuth(r.Context(), "google")
 		if err != nil {
 			http.Error(w, err.Error(), http.StatusInternalServerError)
 			return
@@ -37,8 +36,8 @@ func main() {
 	})
 
 	// Complete flow: handle callback and return authenticated user
-	http.HandleFunc("/auth/callback/wechat", func(w http.ResponseWriter, r *http.Request) {
-		user, err := svc.CompleteAuth(r.Context(), "wechat", r.URL.Query())
+	http.HandleFunc("/auth/callback/google", func(w http.ResponseWriter, r *http.Request) {
+		user, err := svc.CompleteAuth(r.Context(), r.URL.Query())
 		if err != nil {
 			http.Error(w, err.Error(), http.StatusBadRequest)
 			return
@@ -48,13 +47,13 @@ func main() {
 	})
 
 	log.Println("Server listening on :8080")
+	log.Println("Open http://localhost:8080/login to start OAuth flow")
 	log.Fatal(http.ListenAndServe(":8080", nil))
 }
 
-// getEnv returns env var or default value.
-func getEnv(key, def string) string {
-	if v := os.Getenv(key); v != "" {
-		return v
+func getEnv(key, defaultValue string) string {
+	if value := os.Getenv(key); value != "" {
+		return value
 	}
-	return def
+	return defaultValue
 }

@@ -10,17 +10,15 @@ var (
 	ErrProviderNotFound = errors.New("oauth: provider not found")
 	ErrMissingState     = errors.New("oauth: missing state parameter")
 	ErrInvalidState     = errors.New("oauth: invalid or expired state")
-	ErrProviderMismatch = errors.New("oauth: provider mismatch")
-	ErrSessionNotFound  = errors.New("oauth: session not found or expired")
 	ErrInvalidToken     = errors.New("oauth: invalid or expired token")
 	ErrMissingCode      = errors.New("oauth: missing authorization code")
-	// ErrNoProvidersRegistered is returned when no configured providers could be
-	// auto-registered (commonly due to missing blank imports like
-	// _ "github.com/simp-lee/oauth/providers/all").
-	ErrNoProvidersRegistered = errors.New("oauth: no providers registered from config")
+	ErrOIDCNotSupported = errors.New("oauth: OIDC not supported by this provider")
+	ErrNoRefreshToken   = errors.New("oauth: no refresh token available")
 	// ErrDuplicateProviderName indicates RegisterProvider called with an alias
 	// that is already in use. This avoids surprising silent overrides.
 	ErrDuplicateProviderName = errors.New("oauth: duplicate provider name")
+	// ErrServiceClosed indicates that the service has been closed and cannot be used
+	ErrServiceClosed = errors.New("oauth: service has been closed")
 )
 
 // ConfigError represents a configuration validation error.
@@ -36,23 +34,4 @@ func (e *ConfigError) Error() string {
 // NewConfigError creates a new configuration error.
 func NewConfigError(field, message string) *ConfigError {
 	return &ConfigError{Field: field, Message: message}
-}
-
-// ProviderError represents a provider-specific error.
-type ProviderError struct {
-	Provider string
-	Code     string
-	Message  string
-}
-
-func (e *ProviderError) Error() string {
-	if e.Code != "" {
-		return fmt.Sprintf("provider '%s' error [%s]: %s", e.Provider, e.Code, e.Message)
-	}
-	return fmt.Sprintf("provider '%s' error: %s", e.Provider, e.Message)
-}
-
-// NewProviderError creates a new provider error.
-func NewProviderError(provider, code, message string) *ProviderError {
-	return &ProviderError{Provider: provider, Code: code, Message: message}
 }
