@@ -75,7 +75,10 @@ func main() {
 
 // 方法 1: 手动刷新 token
 func refreshTokenManually(service *oauth.Service, user *oauth.User) error {
-	provider, exists := service.GetProvider("wechat")
+	provider, exists, err := service.GetProvider("wechat")
+	if err != nil {
+		return fmt.Errorf("service error: %w", err)
+	}
 	if !exists {
 		return fmt.Errorf("WeChat provider not found")
 	}
@@ -98,7 +101,10 @@ func refreshTokenManually(service *oauth.Service, user *oauth.User) error {
 
 // 方法 2: 使用自动刷新的 HTTP 客户端
 func useAutoRefreshClient(service *oauth.Service, user *oauth.User) error {
-	provider, exists := service.GetProvider("wechat")
+	provider, exists, err := service.GetProvider("wechat")
+	if err != nil {
+		return fmt.Errorf("service error: %w", err)
+	}
 	if !exists {
 		return fmt.Errorf("WeChat provider not found")
 	}
@@ -135,7 +141,10 @@ func checkAndRefreshToken(service *oauth.Service, user *oauth.User) error {
 	if user.Token != nil && user.Token.Expiry.Before(time.Now().Add(5*time.Minute)) {
 		fmt.Println("Token 即将过期，正在刷新...")
 
-		provider, exists := service.GetProvider("wechat")
+		provider, exists, err := service.GetProvider("wechat")
+		if err != nil {
+			return fmt.Errorf("service error: %w", err)
+		}
 		if !exists {
 			return fmt.Errorf("WeChat provider not found")
 		}

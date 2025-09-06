@@ -66,8 +66,15 @@ func TestUnifiedErrorHandling(t *testing.T) {
 		}
 		token = token.WithExtra(extraFields)
 
+		// Encrypt the token first (simulate the behavior from CompleteAuth)
+		user := &User{Token: token}
+		err = user.EncryptSensitiveFields(service.tokenEncryption)
+		if err != nil {
+			t.Fatalf("Failed to encrypt token: %v", err)
+		}
+
 		// Get TokenSource - this should create an EncryptingTokenSource
-		tokenSource, err := service.GetTokenSource(context.Background(), "test", token)
+		tokenSource, err := service.GetTokenSource(context.Background(), "test", user.Token)
 		if err != nil {
 			t.Fatalf("Failed to get token source: %v", err)
 		}

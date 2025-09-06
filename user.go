@@ -171,6 +171,7 @@ func (u *User) encryptSensitiveFields(encryption TokenEncryption, errorHandler f
 
 // DecryptSensitiveFields decrypts the sensitive user fields using the provided encryption.
 // This includes access token, refresh token, ID token, and sensitive extra fields.
+// Uses strict validation - requires all tokens to be properly encrypted for data integrity.
 func (u *User) DecryptSensitiveFields(encryption TokenEncryption) error {
 	return u.decryptSensitiveFields(encryption, nil)
 }

@@ -16,6 +16,7 @@ type TokenEncryption interface {
 	// Encrypt encrypts a plaintext token and returns the base64-encoded ciphertext.
 	Encrypt(plaintext string) (string, error)
 	// Decrypt decrypts a base64-encoded ciphertext and returns the plaintext token.
+	// Requires the encryption prefix and returns error for unencrypted input to ensure data integrity.
 	Decrypt(ciphertext string) (string, error)
 }
 
@@ -83,22 +84,20 @@ func (e *AESTokenEncryption) Encrypt(plaintext string) (string, error) {
 }
 
 // Decrypt decrypts a base64-encoded ciphertext using AES-256-GCM.
-// Handles versioned encrypted data with "enc:v1:" prefix.
+// Requires versioned encrypted data with "enc:v1:" prefix for data integrity.
 func (e *AESTokenEncryption) Decrypt(ciphertext string) (string, error) {
 	if ciphertext == "" {
 		return "", nil // Don't decrypt empty strings
 	}
 
-	// Handle versioned encrypted data
-	if after, ok := strings.CutPrefix(ciphertext, "enc:v1:"); ok {
-		ciphertext = after
-	} else {
-		// If no prefix, assume it's not encrypted and return as-is
-		return ciphertext, nil
+	// Require versioned encrypted data prefix
+	after, ok := strings.CutPrefix(ciphertext, "enc:v1:")
+	if !ok {
+		return "", fmt.Errorf("input does not have encryption prefix 'enc:v1:' - expected encrypted data")
 	}
 
 	// Decode from base64 (RawURLEncoding for URL-safe tokens)
-	data, err := base64.RawURLEncoding.DecodeString(ciphertext)
+	data, err := base64.RawURLEncoding.DecodeString(after)
 	if err != nil {
 		return "", fmt.Errorf("failed to decode base64: %w", err)
 	}
@@ -147,7 +146,7 @@ func (e *NoOpTokenEncryption) Encrypt(plaintext string) (string, error) {
 	return plaintext, nil
 }
 
-// Decrypt returns the ciphertext unchanged.
+// Decrypt returns the ciphertext unchanged (no-op mode doesn't distinguish encrypted/unencrypted).
 func (e *NoOpTokenEncryption) Decrypt(ciphertext string) (string, error) {
 	return ciphertext, nil
 }

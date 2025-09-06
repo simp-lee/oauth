@@ -2,6 +2,7 @@ package oauth
 
 import (
 	"context"
+	"strings"
 	"testing"
 	"time"
 
@@ -115,6 +116,129 @@ func TestGetTokenSourceWithEncryptedToken(t *testing.T) {
 	}
 	if refreshedUser.Token.RefreshToken != "new-refresh-token" {
 		t.Errorf("Expected 'new-refresh-token', got '%s'", refreshedUser.Token.RefreshToken)
+	}
+}
+
+// TestGetTokenSourceStrictEncryption 测试严格加密模式：未加密的 token 应该被拒绝
+func TestGetTokenSourceStrictEncryption(t *testing.T) {
+	// 创建带加密的服务
+	config := &Config{
+		BaseURL:       "http://localhost:8080",
+		EncryptionKey: "test-key-32-characters-minimum!",
+	}
+
+	service, err := NewService(config)
+	if err != nil {
+		t.Fatalf("Failed to create service: %v", err)
+	}
+	defer service.Close()
+
+	// 注册一个测试 provider
+	testProvider := &TestProvider{
+		name: "test-provider",
+		config: &oauth2.Config{
+			ClientID:     "test-client-id",
+			ClientSecret: "test-client-secret",
+			RedirectURL:  "http://localhost:8080/auth/callback",
+			Scopes:       []string{"openid", "profile"},
+			Endpoint: oauth2.Endpoint{
+				AuthURL:  "https://test.com/auth",
+				TokenURL: "https://test.com/token",
+			},
+		},
+	}
+
+	err = service.RegisterProvider(testProvider)
+	if err != nil {
+		t.Fatalf("Failed to register provider: %v", err)
+	}
+
+	// 创建一个未加密的 token
+	unencryptedToken := &oauth2.Token{
+		AccessToken:  "plain-access-token",
+		RefreshToken: "plain-refresh-token",
+		TokenType:    "Bearer",
+		Expiry:       time.Now().Add(time.Hour),
+	}
+
+	// 尝试用未加密的 token 获取 TokenSource
+	ctx := context.Background()
+	_, err = service.GetTokenSource(ctx, "test-provider", unencryptedToken)
+
+	// 应该返回错误，因为在启用加密的情况下，输入的 token 必须是加密的
+	if err == nil {
+		t.Fatal("Expected error when passing unencrypted token to encrypted service")
+	}
+
+	// 验证错误消息包含期望的内容
+	expectedErrMsg := "token decryption failed - input token must be encrypted when encryption is enabled"
+	if !strings.Contains(err.Error(), expectedErrMsg) {
+		t.Errorf("Expected error to contain '%s', but got: %v", expectedErrMsg, err)
+	}
+}
+
+// TestGetTokenSourceWithoutEncryption 测试无加密模式正常工作
+func TestGetTokenSourceWithoutEncryption(t *testing.T) {
+	// 创建不带加密的服务
+	config := &Config{
+		BaseURL: "http://localhost:8080",
+		// 不设置 EncryptionKey
+	}
+
+	service, err := NewService(config)
+	if err != nil {
+		t.Fatalf("Failed to create service: %v", err)
+	}
+	defer service.Close()
+
+	// 注册一个测试 provider
+	testProvider := &TestProvider{
+		name: "test-provider",
+		config: &oauth2.Config{
+			ClientID:     "test-client-id",
+			ClientSecret: "test-client-secret",
+			RedirectURL:  "http://localhost:8080/auth/callback",
+			Scopes:       []string{"openid", "profile"},
+			Endpoint: oauth2.Endpoint{
+				AuthURL:  "https://test.com/auth",
+				TokenURL: "https://test.com/token",
+			},
+		},
+	}
+
+	err = service.RegisterProvider(testProvider)
+	if err != nil {
+		t.Fatalf("Failed to register provider: %v", err)
+	}
+
+	// 创建一个未加密的 token
+	plainToken := &oauth2.Token{
+		AccessToken:  "plain-access-token",
+		RefreshToken: "plain-refresh-token",
+		TokenType:    "Bearer",
+		Expiry:       time.Now().Add(time.Hour),
+	}
+
+	// 获取 TokenSource
+	ctx := context.Background()
+	tokenSource, err := service.GetTokenSource(ctx, "test-provider", plainToken)
+	if err != nil {
+		t.Fatalf("GetTokenSource failed: %v", err)
+	}
+
+	// 验证返回的不是 EncryptingTokenSource（因为未启用加密）
+	if _, ok := tokenSource.(*EncryptingTokenSource); ok {
+		t.Fatal("Should not return EncryptingTokenSource when encryption is disabled")
+	}
+
+	// 验证可以正常获取 token
+	token, err := tokenSource.Token()
+	if err != nil {
+		t.Fatalf("Token() failed: %v", err)
+	}
+
+	if token.AccessToken != "plain-access-token" {
+		t.Errorf("Expected 'plain-access-token', got '%s'", token.AccessToken)
 	}
 }
 

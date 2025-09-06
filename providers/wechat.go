@@ -8,9 +8,11 @@ import (
 	"net/http"
 	"slices"
 	"strings"
+	"sync"
 	"time"
 
 	"golang.org/x/oauth2"
+	"golang.org/x/sync/singleflight"
 
 	oauth "github.com/simp-lee/oauth"
 )
@@ -407,34 +409,105 @@ type WeChatTokenSource struct {
 	config       *oauth2.Config
 	token        *oauth2.Token
 	refreshToken string
+
+	// 并发保护
+	mu    sync.RWMutex       // 保护 token 和 refreshToken 字段
+	group singleflight.Group // 防止重复刷新
+
+	// 可选的测试端点覆盖
+	refreshEndpoint string // 如果非空，使用此端点而不是默认的微信 API
 }
 
 // Token returns a valid token, refreshing if necessary
+// This method is safe for concurrent use by multiple goroutines
 func (ts *WeChatTokenSource) Token() (*oauth2.Token, error) {
-	// If token is valid and not expiring soon, return it
+	// 首先使用读锁检查当前 token 是否有效
+	ts.mu.RLock()
 	if ts.token != nil && ts.token.Valid() && time.Until(ts.token.Expiry) > time.Minute {
-		return ts.token, nil
+		token := ts.token
+		ts.mu.RUnlock()
+		return token, nil
+	}
+	refreshToken := ts.refreshToken
+	ts.mu.RUnlock()
+
+	// 如果 token 无效或即将过期，需要刷新
+	if refreshToken == "" {
+		return nil, fmt.Errorf("token expired and no refresh token available")
 	}
 
-	// If we have a refresh token, use WeChat's refresh endpoint
-	if ts.refreshToken != "" {
-		refreshedToken, err := ts.refreshWeChatToken()
-		if err != nil {
-			return nil, fmt.Errorf("failed to refresh WeChat token: %w", err)
+	// 使用 singleflight 确保同时只有一个刷新操作
+	result, err, shared := ts.group.Do("refresh", func() (interface{}, error) {
+		return ts.doRefreshToken()
+	})
+
+	if err != nil {
+		return nil, fmt.Errorf("failed to refresh WeChat token: %w", err)
+	}
+
+	token := result.(*oauth2.Token)
+
+	// 如果这个结果是共享的（即其他 goroutine 已经刷新了），我们仍然需要更新本地状态
+	if shared {
+		ts.mu.Lock()
+		ts.token = token
+		// 更新 refreshToken 如果新 token 中有的话
+		if token.RefreshToken != "" {
+			ts.refreshToken = token.RefreshToken
 		}
-		ts.token = refreshedToken
-		return refreshedToken, nil
+		ts.mu.Unlock()
 	}
 
-	// No refresh token available
-	return nil, fmt.Errorf("token expired and no refresh token available")
+	return token, nil
+}
+
+// doRefreshToken 执行实际的 token 刷新操作（内部方法，由 singleflight 调用）
+func (ts *WeChatTokenSource) doRefreshToken() (*oauth2.Token, error) {
+	// 再次检查是否需要刷新（可能在等待 singleflight 期间已经被其他 goroutine 刷新了）
+	ts.mu.RLock()
+	if ts.token != nil && ts.token.Valid() && time.Until(ts.token.Expiry) > time.Minute {
+		token := ts.token
+		ts.mu.RUnlock()
+		return token, nil
+	}
+	refreshToken := ts.refreshToken
+	ts.mu.RUnlock()
+
+	if refreshToken == "" {
+		return nil, fmt.Errorf("no refresh token available")
+	}
+
+	// 执行实际的刷新操作
+	refreshedToken, err := ts.refreshWeChatToken(refreshToken, ts.token)
+	if err != nil {
+		return nil, err
+	}
+
+	// 使用写锁更新状态
+	ts.mu.Lock()
+	ts.token = refreshedToken
+	// 更新 refresh token 如果响应中包含新的
+	if refreshedToken.RefreshToken != "" {
+		ts.refreshToken = refreshedToken.RefreshToken
+	}
+	ts.mu.Unlock()
+
+	return refreshedToken, nil
 }
 
 // refreshWeChatToken uses WeChat's specific refresh token endpoint with context timeout control
-func (ts *WeChatTokenSource) refreshWeChatToken() (*oauth2.Token, error) {
-	// WeChat's refresh token endpoint
-	refreshURL := fmt.Sprintf("https://api.weixin.qq.com/sns/oauth2/refresh_token?appid=%s&grant_type=refresh_token&refresh_token=%s",
-		ts.config.ClientID, ts.refreshToken)
+func (ts *WeChatTokenSource) refreshWeChatToken(refreshToken string, currentToken *oauth2.Token) (*oauth2.Token, error) {
+	// 选择端点：测试端点优先，否则使用微信的默认端点
+	var refreshURL string
+	if ts.refreshEndpoint != "" {
+		// 测试模式：使用配置的端点
+		refreshURL = fmt.Sprintf("%s?appid=%s&grant_type=refresh_token&refresh_token=%s",
+			ts.refreshEndpoint, ts.config.ClientID, refreshToken)
+	} else {
+		// 生产模式：使用微信的官方端点
+		refreshURL = fmt.Sprintf("https://api.weixin.qq.com/sns/oauth2/refresh_token?appid=%s&grant_type=refresh_token&refresh_token=%s",
+			ts.config.ClientID, refreshToken)
+	}
 
 	// Create HTTP request with context (following go-oidc pattern)
 	req, err := http.NewRequest("GET", refreshURL, nil)
@@ -489,17 +562,17 @@ func (ts *WeChatTokenSource) refreshWeChatToken() (*oauth2.Token, error) {
 	extraFields := map[string]interface{}{
 		"openid": refreshResp.OpenID,
 	}
-	
+
 	// Preserve scope from original token if present and response scope is empty
-	if ts.token != nil {
-		if originalScope := ts.token.Extra("scope"); originalScope != nil && refreshResp.Scope == "" {
+	if currentToken != nil {
+		if originalScope := currentToken.Extra("scope"); originalScope != nil && refreshResp.Scope == "" {
 			extraFields["scope"] = originalScope
 		} else if refreshResp.Scope != "" {
 			extraFields["scope"] = refreshResp.Scope
 		}
-		
+
 		// Preserve other important fields like unionid if they exist
-		if originalUnionid := ts.token.Extra("unionid"); originalUnionid != nil {
+		if originalUnionid := currentToken.Extra("unionid"); originalUnionid != nil {
 			extraFields["unionid"] = originalUnionid
 		}
 	} else if refreshResp.Scope != "" {
@@ -508,11 +581,8 @@ func (ts *WeChatTokenSource) refreshWeChatToken() (*oauth2.Token, error) {
 
 	newToken = newToken.WithExtra(extraFields)
 
-	// Update our internal refresh token for next time, but preserve old one if new one is empty
-	if refreshResp.RefreshToken != "" {
-		ts.refreshToken = refreshResp.RefreshToken
-	}
-	// If refreshResp.RefreshToken is empty, keep the existing ts.refreshToken
+	// 注意：不在这里直接修改 ts.refreshToken，让调用者处理
+	// 如果 refreshResp.RefreshToken 为空，调用者应该保持原有的 refreshToken
 
 	return newToken, nil
 }

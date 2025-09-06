@@ -1,6 +1,7 @@
 package oauth
 
 import (
+	"fmt"
 	"testing"
 	"time"
 
@@ -21,11 +22,12 @@ func (m *mockEncryption) Decrypt(ciphertext string) (string, error) {
 	if ciphertext == "" {
 		return "", nil
 	}
-	// Remove the "mock_encrypted_" prefix
+	// Remove the "mock_encrypted_" prefix if present (strict mode)
 	if len(ciphertext) > 15 && ciphertext[:15] == "mock_encrypted_" {
 		return ciphertext[15:], nil
 	}
-	return ciphertext, nil
+	// If no prefix, return error (strict validation)
+	return "", fmt.Errorf("mock encryption: input does not have mock_encrypted_ prefix - expected encrypted data")
 }
 
 // TestTokenExtraFieldsPreservation tests that extra fields are preserved during encryption/decryption

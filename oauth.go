@@ -407,19 +407,16 @@ func (s *Service) CompleteAuth(ctx context.Context, params url.Values) (*User, e
 		if err != nil {
 			return nil, fmt.Errorf("failed to retrieve PKCE code verifier: %w", err)
 		}
-		if exists {
-			exchangeOptions = append(exchangeOptions, oauth2.SetAuthURLParam("code_verifier", codeVerifier))
-			// Clean up code verifier (log but don't fail on delete errors)
-			if err := s.tempStorage.Delete(pkceKey); err != nil {
-				s.handleErrorWithContext(err, "cleanup-pkce", providerName)
-			}
-		} else {
-			// PKCE is enabled but code verifier is missing - this could indicate issues
-			s.handleErrorWithContext(
-				fmt.Errorf("PKCE is enabled but code verifier not found for state %s", state),
-				"pkce-verification",
-				providerName,
-			)
+		if !exists {
+			// PKCE is explicitly enabled but code verifier is missing - this is a security violation
+			// Treat as hard error to prevent PKCE bypass attacks or storage failures
+			return nil, fmt.Errorf("PKCE is enabled but code verifier not found for state %s - potential security violation or storage failure", state)
+		}
+
+		exchangeOptions = append(exchangeOptions, oauth2.SetAuthURLParam("code_verifier", codeVerifier))
+		// Clean up code verifier (log but don't fail on delete errors)
+		if err := s.tempStorage.Delete(pkceKey); err != nil {
+			s.handleErrorWithContext(err, "cleanup-pkce", providerName)
 		}
 	}
 
@@ -512,14 +509,17 @@ func (s *Service) RegisterProvider(provider Provider) error {
 }
 
 // GetProvider returns a registered provider by name.
-func (s *Service) GetProvider(name string) (Provider, bool) {
+// Returns (provider, true, nil) if provider exists,
+// (nil, false, nil) if provider is not registered,
+// (nil, false, ErrServiceClosed) if service is closed.
+func (s *Service) GetProvider(name string) (Provider, bool, error) {
 	if err := s.checkClosed(); err != nil {
-		return nil, false
+		return nil, false, err
 	}
 	s.mu.RLock()
 	defer s.mu.RUnlock()
 	provider, exists := s.providers[name]
-	return provider, exists
+	return provider, exists, nil
 }
 
 // ListProviders returns a list of registered provider names.
@@ -539,41 +539,36 @@ func (s *Service) ListProviders() []string {
 
 // GetTokenSource returns the appropriate TokenSource for a provider.
 //
-// Encryption behavior:
-//   - If encryption is enabled, automatically decrypts the input token before passing it
-//     to the provider's TokenSource, since tokens from CompleteAuth() are encrypted
-//   - Returns an EncryptingTokenSource that automatically encrypts tokens after refresh
-//     operations using the same unified logic as User.EncryptSensitiveFields()
-//   - This ensures consistent encryption behavior across all token operations:
-//     CompleteAuth() → User with encrypted tokens and extra fields
-//     GetTokenSource() → Handles encrypted input tokens and returns EncryptingTokenSource
-//     for consistent refresh-time encryption
-//   - The decryption/encryption implementation safely handles already-decrypted/encrypted
-//     tokens to avoid double-processing
+// Encryption behavior (improved design):
+//   - If encryption is enabled and a token is provided, it MUST be encrypted (from CompleteAuth())
+//   - Enforces strict decryption: if decryption fails, returns an error instead of guessing
+//   - Always returns an EncryptingTokenSource when encryption is enabled to ensure
+//     consistent encryption of refreshed tokens
+//   - This eliminates the "try + tolerate failure" ambiguous state and ensures clear
+//     encryption contract: encrypted input → decrypted for provider → encrypted output
 func (s *Service) GetTokenSource(ctx context.Context, providerName string, token *oauth2.Token) (oauth2.TokenSource, error) {
 	if err := s.checkClosed(); err != nil {
 		return nil, err
 	}
 
-	provider, exists := s.GetProvider(providerName)
+	provider, exists, err := s.GetProvider(providerName)
+	if err != nil {
+		return nil, err
+	}
 	if !exists {
 		return nil, ErrProviderNotFound
 	}
 
-	// If encryption is enabled, we need to decrypt the token before passing it to the provider
-	// because the token might come from CompleteAuth() which returns encrypted tokens
+	// If encryption is enabled, enforce strict decryption of input tokens
 	var tokenForProvider *oauth2.Token = token
 	if s.IsEncryptionEnabled() && token != nil {
 		// Create a temporary User object to leverage the unified decryption logic
 		tempUser := &User{Token: token}
 		if err := tempUser.decryptSensitiveFields(s.tokenEncryption, s.errorHandler); err != nil {
-			// If decryption fails, it might be because the token is already decrypted
-			// In this case, we'll use the original token and let the encryption wrapper handle it
-			s.handleErrorWithContext(fmt.Errorf("token decryption failed, using original token: %w", err), "token-decryption", providerName)
-			tokenForProvider = token
-		} else {
-			tokenForProvider = tempUser.Token
+			// Strict enforcement: if decryption fails, the token format is invalid
+			return nil, fmt.Errorf("token decryption failed - input token must be encrypted when encryption is enabled: %w", err)
 		}
+		tokenForProvider = tempUser.Token
 	}
 
 	tokenSource := provider.TokenSource(ctx, tokenForProvider)

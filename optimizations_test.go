@@ -51,9 +51,12 @@ func TestOptimizations(t *testing.T) {
 			t.Error("Expected nil providers list after close")
 		}
 
-		_, exists := svc.GetProvider("test")
+		_, exists, err := svc.GetProvider("test")
 		if exists {
 			t.Error("Expected GetProvider to return false after close")
+		}
+		if err != ErrServiceClosed {
+			t.Errorf("Expected ErrServiceClosed, got %v", err)
 		}
 
 		encEnabled := svc.IsEncryptionEnabled()
