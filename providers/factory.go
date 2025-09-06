@@ -15,7 +15,7 @@ func CreateProvider(ctx context.Context, config oauth.ProviderConfig) (oauth.Pro
 		return NewGoogleProvider(ctx, config)
 	case "github":
 		return NewGitHubProvider(ctx, config)
-	case "oidc", "generic-oidc":
+	case "oidc":
 		return NewOIDCProvider(ctx, config)
 	case "wechat-h5":
 		return NewWeChatH5Provider(ctx, config)

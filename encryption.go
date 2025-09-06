@@ -52,7 +52,7 @@ func (e *AESTokenEncryption) Encrypt(plaintext string) (string, error) {
 	}
 
 	// Check if already encrypted (has our encryption prefix)
-	if strings.HasPrefix(plaintext, "enc:v1:") || strings.HasPrefix(plaintext, "enc:") {
+	if strings.HasPrefix(plaintext, "enc:v1:") {
 		return plaintext, nil // Already encrypted, return as-is
 	}
 
@@ -83,20 +83,19 @@ func (e *AESTokenEncryption) Encrypt(plaintext string) (string, error) {
 }
 
 // Decrypt decrypts a base64-encoded ciphertext using AES-256-GCM.
-// Handles versioned ("enc:v1:"), legacy ("enc:") and non-prefixed encrypted data.
+// Handles versioned encrypted data with "enc:v1:" prefix.
 func (e *AESTokenEncryption) Decrypt(ciphertext string) (string, error) {
 	if ciphertext == "" {
 		return "", nil // Don't decrypt empty strings
 	}
 
-	// Handle versioned encrypted data (preferred)
-	if strings.HasPrefix(ciphertext, "enc:v1:") {
-		ciphertext = strings.TrimPrefix(ciphertext, "enc:v1:")
-	} else if strings.HasPrefix(ciphertext, "enc:") {
-		// Handle legacy prefixed data
-		ciphertext = strings.TrimPrefix(ciphertext, "enc:")
+	// Handle versioned encrypted data
+	if after, ok := strings.CutPrefix(ciphertext, "enc:v1:"); ok {
+		ciphertext = after
+	} else {
+		// If no prefix, assume it's not encrypted and return as-is
+		return ciphertext, nil
 	}
-	// Non-prefixed data is handled as-is for backward compatibility
 
 	// Decode from base64 (RawURLEncoding for URL-safe tokens)
 	data, err := base64.RawURLEncoding.DecodeString(ciphertext)

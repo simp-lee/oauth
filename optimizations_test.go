@@ -115,17 +115,6 @@ func TestOptimizations(t *testing.T) {
 		if decrypted != plaintext {
 			t.Errorf("Expected %s, got %s", plaintext, decrypted)
 		}
-
-		// Should handle legacy format
-		legacyEncrypted := "enc:" + encrypted[7:] // Remove v1: part
-		decrypted, err = encryption.Decrypt(legacyEncrypted)
-		if err != nil {
-			t.Fatalf("Failed to decrypt legacy format: %v", err)
-		}
-
-		if decrypted != plaintext {
-			t.Errorf("Legacy decrypt: expected %s, got %s", plaintext, decrypted)
-		}
 	})
 
 	t.Run("Encryption Configuration Validation", func(t *testing.T) {

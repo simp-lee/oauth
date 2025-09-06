@@ -10,6 +10,90 @@ import (
 	"golang.org/x/oauth2"
 )
 
+// TestIsEncryptionEnabledConsistency tests the consistency of IsEncryptionEnabled()
+// after using SetTokenEncryption() with custom implementations
+func TestIsEncryptionEnabledConsistency(t *testing.T) {
+	config := &Config{
+		BaseURL:      "http://localhost:8080",
+		CallbackPath: "/auth/callback",
+		StateTimeout: 10 * time.Minute,
+		// Note: EncryptionKey is empty initially
+	}
+
+	service, err := NewService(config)
+	if err != nil {
+		t.Fatalf("Failed to create service: %v", err)
+	}
+	defer service.Close()
+
+	// Initially, encryption should be disabled (no EncryptionKey)
+	if service.IsEncryptionEnabled() {
+		t.Error("Expected encryption to be disabled initially")
+	}
+
+	// Set custom AES encryption (non-empty key, but config.EncryptionKey was empty)
+	customEncryption := NewAESTokenEncryptionFromString("test-key-12345678901234567890")
+	err = service.SetTokenEncryption(customEncryption)
+	if err != nil {
+		t.Fatalf("Failed to set custom encryption: %v", err)
+	}
+
+	// Now IsEncryptionEnabled() should return true (fixed behavior)
+	if !service.IsEncryptionEnabled() {
+		t.Error("Expected encryption to be enabled after setting custom encryption")
+	}
+
+	// Set NoOpTokenEncryption
+	err = service.SetTokenEncryption(NewNoOpTokenEncryption())
+	if err != nil {
+		t.Fatalf("Failed to set NoOp encryption: %v", err)
+	}
+
+	// Should be disabled again
+	if service.IsEncryptionEnabled() {
+		t.Error("Expected encryption to be disabled after setting NoOp encryption")
+	}
+}
+
+// TestEncryptionAvoidDoubleEncryption tests that encryption implementation
+// correctly avoids double-encryption
+func TestEncryptionAvoidDoubleEncryption(t *testing.T) {
+	encryption := NewAESTokenEncryptionFromString("test-key-12345678901234567890")
+
+	originalToken := "test-access-token"
+
+	// First encryption
+	encrypted1, err := encryption.Encrypt(originalToken)
+	if err != nil {
+		t.Fatalf("Failed to encrypt token: %v", err)
+	}
+
+	// Should have encryption prefix
+	if encrypted1 == originalToken {
+		t.Error("Expected token to be encrypted")
+	}
+
+	// Second encryption of already encrypted token should return same result
+	encrypted2, err := encryption.Encrypt(encrypted1)
+	if err != nil {
+		t.Fatalf("Failed to encrypt already encrypted token: %v", err)
+	}
+
+	if encrypted2 != encrypted1 {
+		t.Error("Expected double encryption to be avoided, but tokens differ")
+	}
+
+	// Verify we can still decrypt properly
+	decrypted, err := encryption.Decrypt(encrypted2)
+	if err != nil {
+		t.Fatalf("Failed to decrypt token: %v", err)
+	}
+
+	if decrypted != originalToken {
+		t.Errorf("Expected decrypted token to match original, got %s, want %s", decrypted, originalToken)
+	}
+}
+
 func TestFixesValidation(t *testing.T) {
 	t.Run("HTTP Client Context Injection", func(t *testing.T) {
 		// 测试自定义HTTP客户端是否正确注入到context中

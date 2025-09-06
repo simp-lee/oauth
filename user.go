@@ -6,6 +6,10 @@ import (
 	"golang.org/x/oauth2"
 )
 
+// SensitiveExtraFields defines the token extra fields that contain sensitive data
+// and should be encrypted along with access/refresh tokens.
+var SensitiveExtraFields = []string{"openid", "unionid", "user_id", "email"}
+
 // User contains the information common amongst most OAuth2 providers.
 type User struct {
 	// Provider information
@@ -61,6 +65,12 @@ func (u *User) GetDisplayName() string {
 }
 
 // EncryptSensitiveFields encrypts the sensitive user fields using the provided encryption.
+// This includes access token, refresh token, ID token, and sensitive extra fields.
+// This is typically called automatically by CompleteAuth() when encryption is enabled.
+//
+// Purpose: Encrypts all sensitive tokens and fields in User objects for secure storage/transmission.
+// The encryption implementation safely handles already-encrypted tokens by checking for the
+// "enc:v1:" prefix to avoid double-encryption.
 func (u *User) EncryptSensitiveFields(encryption TokenEncryption) error {
 	if encryption == nil || u.Token == nil {
 		return nil
@@ -93,10 +103,37 @@ func (u *User) EncryptSensitiveFields(encryption TokenEncryption) error {
 		u.IDToken = encrypted
 	}
 
+	// Encrypt sensitive extra fields in token
+	if u.Token != nil {
+		extraMap := make(map[string]any)
+		hasExtra := false
+
+		for _, field := range SensitiveExtraFields {
+			if value := u.Token.Extra(field); value != nil {
+				if str, ok := value.(string); ok && str != "" {
+					encrypted, err := encryption.Encrypt(str)
+					if err != nil {
+						return fmt.Errorf("failed to encrypt extra field %s: %w", field, err)
+					}
+					extraMap[field] = encrypted
+					hasExtra = true
+				} else {
+					extraMap[field] = value // Non-string values pass through
+					hasExtra = true
+				}
+			}
+		}
+
+		if hasExtra {
+			u.Token = u.Token.WithExtra(extraMap)
+		}
+	}
+
 	return nil
 }
 
 // DecryptSensitiveFields decrypts the sensitive user fields using the provided encryption.
+// This includes access token, refresh token, ID token, and sensitive extra fields.
 func (u *User) DecryptSensitiveFields(encryption TokenEncryption) error {
 	if encryption == nil || u.Token == nil {
 		return nil
@@ -127,6 +164,32 @@ func (u *User) DecryptSensitiveFields(encryption TokenEncryption) error {
 			return fmt.Errorf("failed to decrypt ID token: %w", err)
 		}
 		u.IDToken = decrypted
+	}
+
+	// Decrypt sensitive extra fields in token
+	if u.Token != nil {
+		extraMap := make(map[string]any)
+		hasExtra := false
+
+		for _, field := range SensitiveExtraFields {
+			if value := u.Token.Extra(field); value != nil {
+				if str, ok := value.(string); ok && str != "" {
+					decrypted, err := encryption.Decrypt(str)
+					if err != nil {
+						return fmt.Errorf("failed to decrypt extra field %s: %w", field, err)
+					}
+					extraMap[field] = decrypted
+					hasExtra = true
+				} else {
+					extraMap[field] = value // Non-string values pass through
+					hasExtra = true
+				}
+			}
+		}
+
+		if hasExtra {
+			u.Token = u.Token.WithExtra(extraMap)
+		}
 	}
 
 	return nil

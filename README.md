@@ -16,7 +16,6 @@ Clean, idiomatic OAuth 2.0 for Go. Inspired by [goth](https://github.com/markbat
 - **Pluggable storage**: in‑memory (default) and Redis; easy to add custom stores
 - **Provider registry**: built-in support for Google, GitHub, WeChat, and generic OIDC; extensible for custom providers
 - **Multiple instances**: Support multiple instances of the same provider type with clear type/name separation
-- **Concurrent initialization**: Limited concurrency for faster startup with multiple OIDC providers
 
 ## Quick Start
 
@@ -81,7 +80,8 @@ func main() {
         http.Redirect(w, r, url, http.StatusFound)
     })
 
-    // Default callback path is /auth/callback; provider suffix is required
+    // Callback URL format: {baseURL}{callbackPath}/{providerName}
+    // Example: http://localhost:8080/auth/callback/github
     http.HandleFunc("/auth/callback/github", func(w http.ResponseWriter, r *http.Request) {
         user, err := svc.CompleteAuth(r.Context(), r.URL.Query())
         if err != nil { http.Error(w, err.Error(), 400); return }
@@ -98,24 +98,39 @@ func main() {
 
 ```go
 type Config struct {
-    BaseURL          string        // optional for dev/testing; e.g. https://example.com
-    CallbackPath     string        // default: "/auth/callback"
-    StateTimeout     time.Duration // default: 10m
-    HTTPTimeout      time.Duration // default: 30s (if HTTPClient is nil)
-    HTTPClient       *http.Client  // optional; overrides HTTPTimeout
-    EnableEncryption bool          // optional; enable AES‑GCM for tokens
-    EncryptionKey    string        // required if EnableEncryption is true
-    EnablePKCE       bool          // optional; enable PKCE for enhanced security
-    ErrorHandler     func(error)   // optional; receives contextual error information
+    BaseURL        string        // optional for dev/testing; e.g. https://example.com
+    CallbackPath   string        // default: "/auth/callback"
+    StateTimeout   time.Duration // default: 10m
+    HTTPTimeout    time.Duration // default: 30s (if HTTPClient is nil)
+    HTTPClient     *http.Client  // optional; overrides HTTPTimeout
+    EncryptionKey  string        // optional; if provided, AES‑GCM encryption is enabled
+    EnablePKCE     bool          // optional; enable PKCE for enhanced security
+    ErrorHandler   func(error)   // optional; receives contextual error information
+    RequestOffline bool          // optional; request offline access by default
 }
 
 // Note: Providers must be registered programmatically using svc.RegisterProvider()
 ```
 
 Notes
-- BaseURL can be omitted for development/testing (defaults to localhost).
+- BaseURL can be omitted for development/testing (defaults to localhost:8080).
 - Providers must be registered programmatically via Service.RegisterProvider after creating the service.
+- Encryption is enabled automatically when EncryptionKey is provided (non-empty).
 - ClientSecret is optional for PKCE flows (public clients like SPAs).
+
+### Callback URL Construction
+
+The library automatically constructs callback URLs following this pattern:
+```
+{baseURL}{callbackPath}/{providerName}
+```
+
+Examples:
+- Production: `https://example.com/auth/callback/github`
+- Development: `http://localhost:8080/auth/callback/google` (default BaseURL)
+- Custom path: `https://example.com/oauth/callback/wechat` (if CallbackPath is "/oauth/callback")
+
+**Important**: Provider names in URLs are automatically escaped for safety. Characters like '/' in provider names are replaced with '_' before URL encoding.
 
 ### ProviderConfig
 
@@ -129,7 +144,6 @@ type ProviderConfig struct {
     RedirectURL  string            // optional override
     AuthURL      string            // optional override (for non-standard providers)
     TokenURL     string            // optional override
-    UserInfoURL  string            // optional override (currently unused, reserved for future enhancement)
     IssuerURL    string            // OIDC issuer URL (for generic OIDC providers)
     Extra        map[string]string // provider-specific extras
 }
@@ -199,30 +213,6 @@ if err != nil {
 err = svc.RegisterProvider(provider)
 ```
 
-### HTTP Client Configuration
-
-The service uses a shared HTTP client for all OAuth operations, ensuring consistent timeouts and transport settings:
-
-```go
-// Option 1: Set custom HTTP client in config
-config := &oauth.Config{
-    HTTPClient: &http.Client{
-        Timeout: 10 * time.Second,
-        Transport: &http.Transport{
-            // Custom transport settings
-        },
-    },
-}
-
-// Option 2: Set timeout (creates default client)
-config := &oauth.Config{
-    HTTPTimeout: 10 * time.Second, // Used if HTTPClient is nil
-}
-
-svc, _ := oauth.NewService(config)
-// All providers automatically use the configured HTTP client via context injection
-```
-
 ## Session Storage
 
 Default: in-memory store (suitable for dev/tests).
@@ -260,9 +250,8 @@ Protect sensitive token data with AES-256-GCM encryption:
 
 ```go
 config := &oauth.Config{
-    BaseURL:          "https://example.com",
-    EnableEncryption: true,
-    EncryptionKey:    "your-32-byte-encryption-key-here", // Minimum 16 bytes, recommended 32+
+    BaseURL:       "https://example.com",
+    EncryptionKey: "your-32-byte-encryption-key-here", // Minimum 16 bytes, recommended 32+
 }
 ```
 
@@ -288,6 +277,8 @@ err = user.DecryptSensitiveFields(encryption)
 oldEncryption := oauth.NewAESTokenEncryptionFromString("old-key")
 newEncryption := oauth.NewAESTokenEncryptionFromString("new-key")
 
+// IMPORTANT: Ensure no concurrent token refresh operations are using the old encryption
+// before switching to the new encryption key
 user.DecryptSensitiveFields(oldEncryption)
 user.EncryptSensitiveFields(newEncryption)
 ```
@@ -314,21 +305,48 @@ config := &oauth.Config{
 
 ### Token Refresh
 
-The library uses the standard `golang.org/x/oauth2` approach for token refresh. All providers implement the `TokenSource` method for unified token handling:
+The library uses the standard `golang.org/x/oauth2` approach for token refresh, with automatic encryption handling when enabled:
+
+#### Standard Token Refresh (Recommended)
 
 ```go
-// Get provider and create TokenSource (works for all providers)
-provider, _ := svc.GetProvider("wechat") // or "google", "github", etc.
-
-// If using encryption, decrypt tokens first
-if svc.IsEncryptionEnabled() {
-    user.DecryptSensitiveFields(svc.GetTokenEncryption())
+// Using the service's GetTokenSource method (recommended)
+// This automatically handles encryption/decryption
+tokenSource, err := svc.GetTokenSource(ctx, "github", user.Token)
+if err != nil {
+    // Handle error
 }
 
-// All providers now have a unified TokenSource method
+// Get fresh token (handles encryption automatically)
+freshToken, err := tokenSource.Token()
+if err != nil {
+    // Handle refresh error
+}
+
+// **IMPORTANT: The returned token is already encrypted if encryption is enabled**
+// **You can directly persist it without calling EncryptSensitiveFields again**
+user.Token = freshToken
+```
+
+#### Manual Token Refresh (Advanced)
+
+```go
+// Get provider directly
+provider, _ := svc.GetProvider("wechat") // or "google", "github", etc.
+
+// IMPORTANT: If using encryption, decrypt tokens first
+if svc.IsEncryptionEnabled() {
+    err := user.DecryptSensitiveFields(svc.GetTokenEncryption())
+    if err != nil {
+        // Handle decryption error
+        return err
+    }
+}
+
+// Create TokenSource with decrypted token
 tokenSource := provider.TokenSource(ctx, user.Token)
 
-// Get fresh token (automatically uses the correct refresh endpoint)
+// Get fresh token (uses correct refresh endpoint automatically)
 freshToken, err := tokenSource.Token()
 if err != nil {
     // Handle refresh error
@@ -337,13 +355,21 @@ if err != nil {
 // Update user's token
 user.Token = freshToken
 
-// Re-encrypt if needed
+// IMPORTANT: Re-encrypt if encryption is enabled
 if svc.IsEncryptionEnabled() {
-    user.EncryptSensitiveFields(svc.GetTokenEncryption())
+    err := user.EncryptSensitiveFields(svc.GetTokenEncryption())
+    if err != nil {
+        // Handle encryption error
+        return err
+    }
 }
 ```
 
-**Note**: Providers with custom refresh endpoints (like WeChat) automatically use their specialized implementation, while standard OAuth2 providers (Google, GitHub) use the default implementation.
+**Important Notes:**
+- **Always decrypt before API calls**: If encryption is enabled, tokens must be decrypted before making external API requests
+- **Use service's GetTokenSource**: The recommended approach automatically handles encryption/decryption
+- **GetTokenSource auto-encryption**: **Tokens returned by GetTokenSource().Token() are automatically encrypted if encryption is enabled. No need to call EncryptSensitiveFields again - this prevents double encryption and allows direct persistence.**
+- **Manual approach risks**: Forgetting to decrypt/encrypt can cause API failures
 
 This approach provides:
 - **Unified interface**: All providers use the same `TokenSource` method
@@ -361,18 +387,28 @@ PKCE is automatically handled in BeginAuth and CompleteAuth when enabled.
 - **Storage**: Secure temporary storage with automatic cleanup
 - **Validation**: Automatic state validation prevents CSRF attacks
 
-### Context and Timeouts
+### HTTP Client Configuration
 
-Prevent indefinite blocking during provider initialization:
+The service uses a shared HTTP client for all OAuth operations, ensuring consistent timeouts and transport settings:
 
 ```go
-ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
-defer cancel()
-
+// Option 1: Set custom HTTP client in config
 config := &oauth.Config{
-    InitContext: ctx, // Used for OIDC discovery, provider initialization
-    HTTPTimeout: 30 * time.Second, // HTTP request timeout
+    HTTPClient: &http.Client{
+        Timeout: 10 * time.Second,
+        Transport: &http.Transport{
+            // Custom transport settings
+        },
+    },
 }
+
+// Option 2: Set timeout (creates default client)
+config := &oauth.Config{
+    HTTPTimeout: 10 * time.Second, // Used if HTTPClient is nil
+}
+
+svc, _ := oauth.NewService(config)
+// All providers automatically use the configured HTTP client
 ```
 
 ## API Reference
@@ -385,6 +421,8 @@ func (s *Service) BeginAuth(ctx context.Context, provider string) (authURL strin
 func (s *Service) CompleteAuth(ctx context.Context, params url.Values) (*User, error)
 func (s *Service) RegisterProvider(p Provider) error
 func (s *Service) GetProvider(name string) (Provider, bool)
+// GetTokenSource returns a TokenSource that automatically handles encryption.
+// **Refreshed tokens are automatically encrypted if encryption is enabled - ready for direct persistence.**
 func (s *Service) GetTokenSource(ctx context.Context, providerName string, token *oauth2.Token) (oauth2.TokenSource, error)
 func (s *Service) ListProviders() []string
 func (s *Service) IsEncryptionEnabled() bool
@@ -460,7 +498,7 @@ var (
 ### Error Usage Examples
 
 ```go
-user, err := svc.CompleteAuth(ctx, "github", params)
+user, err := svc.CompleteAuth(ctx, params)
 if err != nil {
     switch {
     case errors.Is(err, oauth.ErrProviderNotFound):
@@ -492,32 +530,7 @@ config := &oauth.Config{
         // Receives contextual error information like:
         // "oauth operation 'auto-register' failed for provider 'custom-oidc': ..."
         log.Printf("OAuth error: %v", err)
-type Provider interface {
-    Name() string
-    OAuth2Config() *oauth2.Config
-    FetchUser(ctx context.Context, token *oauth2.Token) (*User, error)
-    OIDCProvider() *oidc.Provider
-    ValidateIDToken(ctx context.Context, idToken string) (*oidc.IDToken, error)
-}
-```
-
-User structure
-
-```go
-type User struct {
-    Provider string               // Provider name  
-    UserID   string               // Provider's user ID
-    Email    string               // User email
-    Name     string               // Full name
-    FirstName string              // First name
-    LastName  string              // Last name
-    NickName  string              // Nickname
-    AvatarURL string              // Avatar image URL
-    Location  string              // User location
-    Token     *oauth2.Token       // OAuth2 token
-    IDToken   string              // OIDC ID token (if available)
-    IDClaimsRaw map[string]interface{} // OIDC claims (if available)
-    RawData   map[string]any       // Raw provider data
+    },
 }
 ```
 
@@ -535,24 +548,16 @@ See `examples/` for runnable applications:
 ### Recommended Configuration
 
 ```go
-ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
-defer cancel()
-
 config := &oauth.Config{
-    BaseURL:          "https://yourdomain.com",
-    CallbackPath:     "/auth/callback",
-    StateTimeout:     10 * time.Minute,
-    EnableEncryption: true,
-    EncryptionKey:    os.Getenv("OAUTH_ENCRYPTION_KEY"), // 32+ bytes
-    EnablePKCE:       true,
-    InitContext:      ctx,
-    HTTPTimeout:      30 * time.Second,
+    BaseURL:       "https://yourdomain.com",
+    CallbackPath:  "/auth/callback",
+    StateTimeout:  10 * time.Minute,
+    EncryptionKey: os.Getenv("OAUTH_ENCRYPTION_KEY"), // 32+ bytes
+    EnablePKCE:    true,
+    HTTPTimeout:   30 * time.Second,
     ErrorHandler: func(err error) {
         log.Printf("OAuth error: %v", err)
         // Send to monitoring system
-    },
-    Providers: map[string]oauth.ProviderConfig{
-        // Your provider configurations
     },
 }
 
@@ -574,7 +579,7 @@ defer svc.Close()
 1. **State Management**: Default 10-minute timeout with secure random generation
 2. **PKCE**: Enable for enhanced security, especially for public clients
 3. **Token Encryption**: Use strong 32+ byte keys, implement key rotation
-4. **Context Timeouts**: Prevent indefinite blocking during provider initialization
+4. **HTTP Timeouts**: Configure appropriate timeouts for OAuth operations
 5. **Error Handling**: Implement comprehensive error handling and monitoring
 6. **Service Lifecycle**: Properly close services for resource cleanup
 

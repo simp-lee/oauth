@@ -48,7 +48,15 @@ type Service struct {
 	mu              sync.RWMutex
 }
 
-// EncryptingTokenSource wraps a TokenSource and automatically encrypts tokens after refresh
+// EncryptingTokenSource wraps a TokenSource and automatically encrypts tokens after refresh.
+// This is used internally when GetTokenSource() is called with encryption enabled.
+//
+// Purpose: Provides a unified interface for automatic token encryption during OAuth2 refresh flows.
+// All encryption logic is handled by the standard User.EncryptSensitiveFields() method to ensure
+// consistency across the codebase.
+//
+// The encryption implementation safely handles already-encrypted tokens by checking
+// for the "enc:v1:" prefix to avoid double-encryption.
 type EncryptingTokenSource struct {
 	oauth2.TokenSource
 	encryption TokenEncryption
@@ -61,58 +69,15 @@ func (ets *EncryptingTokenSource) Token() (*oauth2.Token, error) {
 		return nil, err
 	}
 
-	// Create a copy to avoid modifying the original
-	encryptedToken := &oauth2.Token{
-		AccessToken:  token.AccessToken,
-		TokenType:    token.TokenType,
-		RefreshToken: token.RefreshToken,
-		Expiry:       token.Expiry,
+	// Create a temporary User object to leverage the unified encryption logic
+	tempUser := &User{Token: token}
+
+	// Use the standard encryption method to ensure consistency
+	if err := tempUser.EncryptSensitiveFields(ets.encryption); err != nil {
+		return nil, fmt.Errorf("failed to encrypt token fields: %w", err)
 	}
 
-	// Encrypt access token
-	if encryptedToken.AccessToken != "" {
-		if encrypted, err := ets.encryption.Encrypt(encryptedToken.AccessToken); err != nil {
-			return nil, fmt.Errorf("failed to encrypt access token: %w", err)
-		} else {
-			encryptedToken.AccessToken = encrypted
-		}
-	}
-
-	// Encrypt refresh token
-	if encryptedToken.RefreshToken != "" {
-		if encrypted, err := ets.encryption.Encrypt(encryptedToken.RefreshToken); err != nil {
-			return nil, fmt.Errorf("failed to encrypt refresh token: %w", err)
-		} else {
-			encryptedToken.RefreshToken = encrypted
-		}
-	}
-
-	// Encrypt common extra fields that contain sensitive data
-	extraFields := []string{"openid", "unionid", "user_id", "email"}
-	extraMap := make(map[string]interface{})
-	hasExtra := false
-
-	for _, field := range extraFields {
-		if value := token.Extra(field); value != nil {
-			if str, ok := value.(string); ok && str != "" {
-				if encrypted, err := ets.encryption.Encrypt(str); err != nil {
-					return nil, fmt.Errorf("failed to encrypt %s: %w", field, err)
-				} else {
-					extraMap[field] = encrypted
-					hasExtra = true
-				}
-			} else {
-				extraMap[field] = value // Non-string values pass through
-				hasExtra = true
-			}
-		}
-	}
-
-	if hasExtra {
-		encryptedToken = encryptedToken.WithExtra(extraMap)
-	}
-
-	return encryptedToken, nil
+	return tempUser.Token, nil
 }
 
 // Config holds OAuth service configuration.
@@ -569,7 +534,15 @@ func (s *Service) ListProviders() []string {
 }
 
 // GetTokenSource returns the appropriate TokenSource for a provider.
-// If encryption is enabled, returns an EncryptingTokenSource that automatically encrypts tokens after refresh.
+//
+// Encryption behavior:
+//   - If encryption is enabled, returns an EncryptingTokenSource that automatically
+//     encrypts tokens after refresh operations using the same unified logic as
+//     User.EncryptSensitiveFields()
+//   - This ensures consistent encryption behavior across all token operations:
+//     CompleteAuth() → User with encrypted tokens and extra fields
+//     GetTokenSource() → EncryptingTokenSource for consistent refresh-time encryption
+//   - The encryption implementation safely handles already-encrypted tokens to avoid double-encryption
 func (s *Service) GetTokenSource(ctx context.Context, providerName string, token *oauth2.Token) (oauth2.TokenSource, error) {
 	if err := s.checkClosed(); err != nil {
 		return nil, err
@@ -650,13 +623,16 @@ func (s *Service) Close() error {
 }
 
 // IsEncryptionEnabled returns whether token encryption is enabled.
+// This checks the actual encryption implementation in use, not just the config key.
 func (s *Service) IsEncryptionEnabled() bool {
 	if err := s.checkClosed(); err != nil {
 		return false
 	}
 	s.mu.RLock()
 	defer s.mu.RUnlock()
-	return s.config.EncryptionKey != ""
+	// Check if current encryption is not NoOpTokenEncryption
+	_, isNoOp := s.tokenEncryption.(*NoOpTokenEncryption)
+	return !isNoOp
 }
 
 // GetTokenEncryption returns the token encryption instance for manual encryption/decryption.
