@@ -48,6 +48,73 @@ type Service struct {
 	mu              sync.RWMutex
 }
 
+// EncryptingTokenSource wraps a TokenSource and automatically encrypts tokens after refresh
+type EncryptingTokenSource struct {
+	oauth2.TokenSource
+	encryption TokenEncryption
+}
+
+// Token returns a token, encrypting sensitive fields after refresh if necessary
+func (ets *EncryptingTokenSource) Token() (*oauth2.Token, error) {
+	token, err := ets.TokenSource.Token()
+	if err != nil {
+		return nil, err
+	}
+
+	// Create a copy to avoid modifying the original
+	encryptedToken := &oauth2.Token{
+		AccessToken:  token.AccessToken,
+		TokenType:    token.TokenType,
+		RefreshToken: token.RefreshToken,
+		Expiry:       token.Expiry,
+	}
+
+	// Encrypt access token
+	if encryptedToken.AccessToken != "" {
+		if encrypted, err := ets.encryption.Encrypt(encryptedToken.AccessToken); err != nil {
+			return nil, fmt.Errorf("failed to encrypt access token: %w", err)
+		} else {
+			encryptedToken.AccessToken = encrypted
+		}
+	}
+
+	// Encrypt refresh token
+	if encryptedToken.RefreshToken != "" {
+		if encrypted, err := ets.encryption.Encrypt(encryptedToken.RefreshToken); err != nil {
+			return nil, fmt.Errorf("failed to encrypt refresh token: %w", err)
+		} else {
+			encryptedToken.RefreshToken = encrypted
+		}
+	}
+
+	// Encrypt common extra fields that contain sensitive data
+	extraFields := []string{"openid", "unionid", "user_id", "email"}
+	extraMap := make(map[string]interface{})
+	hasExtra := false
+
+	for _, field := range extraFields {
+		if value := token.Extra(field); value != nil {
+			if str, ok := value.(string); ok && str != "" {
+				if encrypted, err := ets.encryption.Encrypt(str); err != nil {
+					return nil, fmt.Errorf("failed to encrypt %s: %w", field, err)
+				} else {
+					extraMap[field] = encrypted
+					hasExtra = true
+				}
+			} else {
+				extraMap[field] = value // Non-string values pass through
+				hasExtra = true
+			}
+		}
+	}
+
+	if hasExtra {
+		encryptedToken = encryptedToken.WithExtra(extraMap)
+	}
+
+	return encryptedToken, nil
+}
+
 // Config holds OAuth service configuration.
 type Config struct {
 	BaseURL        string        `json:"base_url"`
@@ -55,9 +122,9 @@ type Config struct {
 	StateTimeout   time.Duration `json:"state_timeout"`
 	HTTPTimeout    time.Duration `json:"http_timeout"`
 	HTTPClient     *http.Client  `json:"-"`                         // Custom HTTP client, takes precedence over HTTPTimeout
-	EncryptionKey  string        `json:"encryption_key,omitempty"`  // Key for token encryption (presence implies enabled)
+	EncryptionKey  string        `json:"encryption_key,omitempty"`  // Key for token encryption (if provided, encryption is enabled)
 	ErrorHandler   func(error)   `json:"-"`                         // Optional error callback for non-fatal errors
-	PKCEEnabled    bool          `json:"pkce_enabled,omitempty"`    // Whether to use PKCE for enhanced security
+	EnablePKCE     bool          `json:"enable_pkce,omitempty"`     // Whether to use PKCE for enhanced security
 	RequestOffline bool          `json:"request_offline,omitempty"` // Whether to request offline access by default
 }
 
@@ -102,10 +169,7 @@ func (c *Config) Validate() error {
 	}
 
 	// Validate encryption configuration
-	encryptionEnabled := c.EncryptionKey != ""
-	if !encryptionEnabled {
-		// No encryption key provided, encryption is disabled
-	} else {
+	if c.EncryptionKey != "" {
 		keyLen := len(c.EncryptionKey)
 		if keyLen < 16 {
 			return NewConfigError("encryption_key", "must be at least 16 characters long for security")
@@ -256,8 +320,7 @@ func (s *Service) BeginAuth(ctx context.Context, providerName string) (string, e
 		return "", fmt.Errorf("failed to store state: %w", err)
 	}
 
-	// Get OAuth2 config and prepare auth URL options
-	oauth2Config := provider.OAuth2Config()
+	// Prepare auth URL options
 	var authOptions []oauth2.AuthCodeOption
 
 	// Only request offline access if explicitly configured
@@ -285,7 +348,7 @@ func (s *Service) BeginAuth(ctx context.Context, providerName string) (string, e
 	}
 
 	// Generate PKCE parameters if enabled
-	if s.config.PKCEEnabled {
+	if s.config.EnablePKCE {
 		codeVerifier, codeChallenge, err := s.generatePKCE()
 		if err != nil {
 			return "", fmt.Errorf("failed to generate PKCE parameters: %w", err)
@@ -304,7 +367,7 @@ func (s *Service) BeginAuth(ctx context.Context, providerName string) (string, e
 		)
 	}
 
-	authURL := oauth2Config.AuthCodeURL(state, authOptions...)
+	authURL := provider.AuthCodeURL(state, authOptions...)
 
 	return authURL, nil
 }
@@ -369,7 +432,7 @@ func (s *Service) CompleteAuth(ctx context.Context, params url.Values) (*User, e
 	var exchangeOptions []oauth2.AuthCodeOption
 
 	// Handle PKCE if enabled
-	if s.config.PKCEEnabled {
+	if s.config.EnablePKCE {
 		pkceKey := PKCEKeyPrefix + state
 		codeVerifier, exists, err := s.tempStorage.Get(pkceKey)
 		if err != nil {
@@ -481,6 +544,9 @@ func (s *Service) RegisterProvider(provider Provider) error {
 
 // GetProvider returns a registered provider by name.
 func (s *Service) GetProvider(name string) (Provider, bool) {
+	if err := s.checkClosed(); err != nil {
+		return nil, false
+	}
 	s.mu.RLock()
 	defer s.mu.RUnlock()
 	provider, exists := s.providers[name]
@@ -489,6 +555,9 @@ func (s *Service) GetProvider(name string) (Provider, bool) {
 
 // ListProviders returns a list of registered provider names.
 func (s *Service) ListProviders() []string {
+	if err := s.checkClosed(); err != nil {
+		return nil
+	}
 	s.mu.RLock()
 	defer s.mu.RUnlock()
 
@@ -500,14 +569,28 @@ func (s *Service) ListProviders() []string {
 }
 
 // GetTokenSource returns the appropriate TokenSource for a provider.
-// All providers now implement TokenSource, so this method is simplified.
+// If encryption is enabled, returns an EncryptingTokenSource that automatically encrypts tokens after refresh.
 func (s *Service) GetTokenSource(ctx context.Context, providerName string, token *oauth2.Token) (oauth2.TokenSource, error) {
+	if err := s.checkClosed(); err != nil {
+		return nil, err
+	}
+
 	provider, exists := s.GetProvider(providerName)
 	if !exists {
 		return nil, ErrProviderNotFound
 	}
 
-	return provider.TokenSource(ctx, token), nil
+	tokenSource := provider.TokenSource(ctx, token)
+
+	// Automatically wrap with EncryptingTokenSource if encryption is enabled
+	if s.IsEncryptionEnabled() {
+		return &EncryptingTokenSource{
+			TokenSource: tokenSource,
+			encryption:  s.tokenEncryption,
+		}, nil
+	}
+
+	return tokenSource, nil
 }
 
 // SetTokenEncryption updates the token encryption strategy at runtime.
@@ -559,10 +642,8 @@ func (s *Service) Close() error {
 		}
 	}
 
-	// Clear references to help GC
-	s.providers = nil
-	s.tempStorage = nil
-	s.httpClient = nil
+	// Don't clear references to avoid data races - let GC handle them naturally
+	// The closed flag is sufficient to prevent further operations
 
 	// Return aggregated errors using errors.Join for better error handling
 	return errors.Join(errs...)
@@ -570,11 +651,21 @@ func (s *Service) Close() error {
 
 // IsEncryptionEnabled returns whether token encryption is enabled.
 func (s *Service) IsEncryptionEnabled() bool {
+	if err := s.checkClosed(); err != nil {
+		return false
+	}
+	s.mu.RLock()
+	defer s.mu.RUnlock()
 	return s.config.EncryptionKey != ""
 }
 
 // GetTokenEncryption returns the token encryption instance for manual encryption/decryption.
 func (s *Service) GetTokenEncryption() TokenEncryption {
+	if err := s.checkClosed(); err != nil {
+		return NewNoOpTokenEncryption()
+	}
+	s.mu.RLock()
+	defer s.mu.RUnlock()
 	return s.tokenEncryption
 }
 
@@ -591,14 +682,26 @@ func (s *Service) generateRandomToken() (string, error) {
 
 // generatePKCE generates PKCE code verifier and challenge
 func (s *Service) generatePKCE() (codeVerifier, codeChallenge string, err error) {
+	return generatePKCE()
+}
+
+// generatePKCE generates PKCE code verifier and challenge (extracted for testing)
+func generatePKCE() (codeVerifier, codeChallenge string, err error) {
 	// Generate random bytes for code verifier
 	// RFC 7636 requires 43-128 characters after URL-safe base64 encoding
 	// Using 32 bytes results in 43 characters, 96 bytes results in 128 characters
 	const minBytes = 32 // produces 43 chars
 	const maxBytes = 96 // produces 128 chars
 
-	// Use 43 bytes to get ~57 characters, well within the range
-	b := make([]byte, 43)
+	// Use random length between min and max for enhanced entropy
+	// Generate a single byte to determine length
+	lengthBytes := make([]byte, 1)
+	if _, err := rand.Read(lengthBytes); err != nil {
+		return "", "", fmt.Errorf("failed to generate random length: %w", err)
+	}
+	randomLength := int(lengthBytes[0])%(maxBytes-minBytes+1) + minBytes
+
+	b := make([]byte, randomLength)
 	if _, err := rand.Read(b); err != nil {
 		return "", "", fmt.Errorf("failed to generate PKCE code verifier: %w", err)
 	}

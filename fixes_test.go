@@ -126,6 +126,10 @@ func (m *mockProvider) OAuth2Config() *oauth2.Config {
 	}
 }
 
+func (m *mockProvider) AuthCodeURL(state string, opts ...oauth2.AuthCodeOption) string {
+	return m.OAuth2Config().AuthCodeURL(state, opts...)
+}
+
 func (m *mockProvider) TokenSource(ctx context.Context, token *oauth2.Token) oauth2.TokenSource {
 	return m.OAuth2Config().TokenSource(ctx, token)
 }

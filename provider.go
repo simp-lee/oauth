@@ -15,6 +15,10 @@ type Provider interface {
 	// OAuth2Config returns the oauth2.Config for this provider
 	OAuth2Config() *oauth2.Config
 
+	// AuthCodeURL generates the URL for the authorization request
+	// This allows providers to customize the authorization URL (e.g., WeChat's #wechat_redirect fragment)
+	AuthCodeURL(state string, opts ...oauth2.AuthCodeOption) string
+
 	// TokenSource returns a TokenSource for handling token refresh
 	// This allows providers to implement custom refresh logic (e.g., WeChat's non-standard endpoint)
 	TokenSource(ctx context.Context, token *oauth2.Token) oauth2.TokenSource
@@ -59,6 +63,11 @@ func (bp *BaseProvider) Name() string {
 // OAuth2Config returns the OAuth2 configuration
 func (bp *BaseProvider) OAuth2Config() *oauth2.Config {
 	return bp.oauth2Config
+}
+
+// AuthCodeURL generates the default authorization URL
+func (bp *BaseProvider) AuthCodeURL(state string, opts ...oauth2.AuthCodeOption) string {
+	return bp.oauth2Config.AuthCodeURL(state, opts...)
 }
 
 // TokenSource returns the default OAuth2 TokenSource

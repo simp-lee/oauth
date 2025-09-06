@@ -44,15 +44,15 @@ func NewAESTokenEncryptionFromString(keyString string) *AESTokenEncryption {
 	return NewAESTokenEncryption([]byte(keyString))
 }
 
-// Encrypt encrypts a plaintext token using AES-256-GCM and returns base64-encoded result.
-// If the input is already encrypted (has the "enc:" prefix), it returns the input unchanged.
+// Encrypt encrypts a plaintext token using AES-256-GCM and returns base64-encoded result with version prefix.
+// If the input is already encrypted (has the "enc:v1:" prefix), it returns the input unchanged.
 func (e *AESTokenEncryption) Encrypt(plaintext string) (string, error) {
 	if plaintext == "" {
 		return "", nil // Don't encrypt empty strings
 	}
 
 	// Check if already encrypted (has our encryption prefix)
-	if strings.HasPrefix(plaintext, "enc:") {
+	if strings.HasPrefix(plaintext, "enc:v1:") || strings.HasPrefix(plaintext, "enc:") {
 		return plaintext, nil // Already encrypted, return as-is
 	}
 
@@ -77,20 +77,26 @@ func (e *AESTokenEncryption) Encrypt(plaintext string) (string, error) {
 	// Encrypt the plaintext
 	ciphertext := gcm.Seal(nonce, nonce, []byte(plaintext), nil)
 
-	// Return with encryption prefix and base64-encoded result
+	// Return with versioned encryption prefix and base64-encoded result
 	encoded := base64.RawURLEncoding.EncodeToString(ciphertext)
-	return "enc:" + encoded, nil
+	return "enc:v1:" + encoded, nil
 }
 
 // Decrypt decrypts a base64-encoded ciphertext using AES-256-GCM.
-// Handles both prefixed ("enc:") and legacy non-prefixed encrypted data.
+// Handles versioned ("enc:v1:"), legacy ("enc:") and non-prefixed encrypted data.
 func (e *AESTokenEncryption) Decrypt(ciphertext string) (string, error) {
 	if ciphertext == "" {
 		return "", nil // Don't decrypt empty strings
 	}
 
-	// Handle prefixed encrypted data
-	ciphertext = strings.TrimPrefix(ciphertext, "enc:")
+	// Handle versioned encrypted data (preferred)
+	if strings.HasPrefix(ciphertext, "enc:v1:") {
+		ciphertext = strings.TrimPrefix(ciphertext, "enc:v1:")
+	} else if strings.HasPrefix(ciphertext, "enc:") {
+		// Handle legacy prefixed data
+		ciphertext = strings.TrimPrefix(ciphertext, "enc:")
+	}
+	// Non-prefixed data is handled as-is for backward compatibility
 
 	// Decode from base64 (RawURLEncoding for URL-safe tokens)
 	data, err := base64.RawURLEncoding.DecodeString(ciphertext)

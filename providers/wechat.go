@@ -485,13 +485,34 @@ func (ts *WeChatTokenSource) refreshWeChatToken() (*oauth2.Token, error) {
 		Expiry:       time.Now().Add(time.Duration(refreshResp.ExpiresIn) * time.Second),
 	}
 
-	// Preserve the openid in the token extra
-	newToken = newToken.WithExtra(map[string]interface{}{
+	// Preserve important fields from the original token's extra
+	extraFields := map[string]interface{}{
 		"openid": refreshResp.OpenID,
-	})
+	}
+	
+	// Preserve scope from original token if present and response scope is empty
+	if ts.token != nil {
+		if originalScope := ts.token.Extra("scope"); originalScope != nil && refreshResp.Scope == "" {
+			extraFields["scope"] = originalScope
+		} else if refreshResp.Scope != "" {
+			extraFields["scope"] = refreshResp.Scope
+		}
+		
+		// Preserve other important fields like unionid if they exist
+		if originalUnionid := ts.token.Extra("unionid"); originalUnionid != nil {
+			extraFields["unionid"] = originalUnionid
+		}
+	} else if refreshResp.Scope != "" {
+		extraFields["scope"] = refreshResp.Scope
+	}
 
-	// Update our internal refresh token for next time
-	ts.refreshToken = refreshResp.RefreshToken
+	newToken = newToken.WithExtra(extraFields)
+
+	// Update our internal refresh token for next time, but preserve old one if new one is empty
+	if refreshResp.RefreshToken != "" {
+		ts.refreshToken = refreshResp.RefreshToken
+	}
+	// If refreshResp.RefreshToken is empty, keep the existing ts.refreshToken
 
 	return newToken, nil
 }

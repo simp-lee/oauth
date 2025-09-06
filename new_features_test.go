@@ -8,8 +8,8 @@ import (
 func TestNewFeatures(t *testing.T) {
 	t.Run("PKCE Support", func(t *testing.T) {
 		config := &Config{
-			BaseURL:     "http://localhost:8080",
-			PKCEEnabled: true,
+			BaseURL:    "http://localhost:8080",
+			EnablePKCE: true,
 		}
 
 		svc, err := NewService(config)
@@ -19,7 +19,7 @@ func TestNewFeatures(t *testing.T) {
 		defer svc.Close()
 
 		// 测试PKCE生成
-		verifier, challenge, err := svc.generatePKCE()
+		verifier, challenge, err := generatePKCE()
 		if err != nil {
 			t.Fatalf("generatePKCE failed: %v", err)
 		}

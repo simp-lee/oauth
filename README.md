@@ -606,6 +606,3 @@ func gracefulShutdown(svc *oauth.Service) {
 ## License
 
 MIT License. See [LICENSE](LICENSE) for details.
-
-
-
