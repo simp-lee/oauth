@@ -67,8 +67,8 @@ func TestOptimizations(t *testing.T) {
 		}
 	})
 
-	t.Run("PKCE Random Length Generation", func(t *testing.T) {
-		// 测试PKCE生成的随机长度增强熵
+	t.Run("PKCE Fixed Length Generation", func(t *testing.T) {
+		// 测试PKCE生成的固定长度（64字节->86字符）简化实现
 		verifiers := make(map[string]bool)
 		for i := 0; i < 10; i++ {
 			verifier, challenge, err := generatePKCE()
@@ -76,12 +76,18 @@ func TestOptimizations(t *testing.T) {
 				t.Fatalf("generatePKCE failed: %v", err)
 			}
 
-			if len(verifier) < 43 || len(verifier) > 128 {
-				t.Errorf("PKCE verifier length %d is outside valid range [43-128]", len(verifier))
+			// Fixed length should always be 86 characters (64 bytes base64 encoded)
+			if len(verifier) != 86 {
+				t.Errorf("PKCE verifier length should be 86 characters, got %d", len(verifier))
 			}
 
 			if len(challenge) == 0 {
 				t.Error("PKCE challenge should not be empty")
+			}
+
+			// Challenge should always be 43 characters (32 bytes SHA256 base64 encoded)
+			if len(challenge) != 43 {
+				t.Errorf("PKCE challenge length should be 43 characters, got %d", len(challenge))
 			}
 
 			// Check for uniqueness (should be very rare to get duplicates)

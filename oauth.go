@@ -663,32 +663,16 @@ func (s *Service) generatePKCE() (codeVerifier, codeChallenge string, err error)
 
 // generatePKCE generates PKCE code verifier and challenge (extracted for testing)
 func generatePKCE() (codeVerifier, codeChallenge string, err error) {
-	// Generate random bytes for code verifier
-	// RFC 7636 requires 43-128 characters after URL-safe base64 encoding
-	// Using 32 bytes results in 43 characters, 96 bytes results in 128 characters
-	const minBytes = 32 // produces 43 chars
-	const maxBytes = 96 // produces 128 chars
+	// Generate 64 bytes of random data for code verifier
+	// This produces 86 characters after base64 URL encoding, well within RFC 7636 range [43-128]
+	const verifierBytes = 64
 
-	// Use random length between min and max for enhanced entropy
-	// Generate a single byte to determine length
-	lengthBytes := make([]byte, 1)
-	if _, err := rand.Read(lengthBytes); err != nil {
-		return "", "", fmt.Errorf("failed to generate random length: %w", err)
-	}
-	randomLength := int(lengthBytes[0])%(maxBytes-minBytes+1) + minBytes
-
-	b := make([]byte, randomLength)
+	b := make([]byte, verifierBytes)
 	if _, err := rand.Read(b); err != nil {
 		return "", "", fmt.Errorf("failed to generate PKCE code verifier: %w", err)
 	}
 
 	codeVerifier = base64.RawURLEncoding.EncodeToString(b)
-
-	// The resulting length should always be valid due to our byte selection,
-	// but keep a sanity check for safety
-	if len(codeVerifier) < 43 || len(codeVerifier) > 128 {
-		return "", "", fmt.Errorf("PKCE code verifier length %d is outside RFC 7636 range [43-128]", len(codeVerifier))
-	}
 
 	// Generate SHA256 hash of code verifier for code challenge
 	hash := sha256.Sum256([]byte(codeVerifier))
