@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"io"
 	"net/http"
+	"slices"
 	"strings"
 	"time"
 
@@ -14,43 +15,59 @@ import (
 	oauth "github.com/simp-lee/oauth"
 )
 
+// IMPORTANT SECURITY NOTES:
+//
+// 1. AppSecret and access_token are highly sensitive and must be stored server-side only
+// 2. Never expose AppSecret or access_token to client-side code
+// 3. All token exchange and user info requests should be made from your backend server
+// 4. Use HTTPS for redirect_uri to ensure authorization code security
+// 5. Validate state parameter to prevent CSRF attacks
+//
+// WeChat API Limitations (as of 2021):
+// - User gender and location information may be restricted or removed
+// - snsapi_userinfo scope requires user confirmation (except for followed users in some cases)
+// - Authorization domains must be pre-configured in WeChat backend
+
 // WeChatProvider implements OAuth2 authentication for WeChat Authorization
 //
 // This provider supports two WeChat authorization types:
 //
-// 1. WeChat Service Account Web Authorization (微信服务号网页授权):
-//   - Used in WeChat built-in browser
+// 1. WeChat Official Account Web Authorization (微信公众号网页授权):
+//   - Used for webpages opened in WeChat built-in browser
 //   - AuthURL: https://open.weixin.qq.com/connect/oauth2/authorize
 //   - Scopes: snsapi_base, snsapi_userinfo
-//   - AppID: Service Account AppID
+//   - AppID: Official Account AppID (服务号AppID)
+//   - Only works for verified service accounts (已认证的服务号)
 //
 // 2. WeChat Open Platform Website Authorization (微信开放平台网站授权):
 //   - Used for PC websites with QR code login
 //   - AuthURL: https://open.weixin.qq.com/connect/qrconnect
-//   - Scope: snsapi_login
-//   - AppID: Open Platform AppID
+//   - Scope: snsapi_login (only supported scope)
+//   - AppID: Open Platform Website App AppID (开放平台网站应用AppID)
+//   - Requires approved website application on open.weixin.qq.com
 //
 // Use the appropriate constructor:
-// - NewWeChatH5Provider() for service account web authorization
+// - NewWeChatH5Provider() for official account web authorization
 // - NewWeChatWebProvider() for open platform website authorization
 //
 // Reference:
-// - H5: https://developers.weixin.qq.com/doc/offiaccount/OA_Web_Apps/Wechat_webpage_authorization.html
-// - Web: https://developers.weixin.qq.com/doc/oplatform/Website_App/WeChat_Login/Wechat_Login.html
+// - H5: https://developers.weixin.qq.com/doc/oplatform/developers/dev/auth/h5.html
+// - Web: https://developers.weixin.qq.com/doc/oplatform/developers/dev/auth/web.html
 type WeChatProvider struct {
 	*oauth.BaseProvider
 	language string
 	authType string // "h5" for service account, "web" for open platform
 }
 
-// NewWeChatH5Provider creates a WeChat provider for Service Account Web Authorization
+// NewWeChatH5Provider creates a WeChat provider for Official Account Web Authorization
 // Use this for webpages opened within WeChat built-in browser
+// Requires a verified WeChat Official Account (已认证的微信服务号)
 //
 // Minimal usage - only ClientID and ClientSecret required:
 //
 //	provider, err := NewWeChatH5Provider(ctx, oauth.ProviderConfig{
-//	    ClientID:     "your-service-account-appid",
-//	    ClientSecret: "your-service-account-secret",
+//	    ClientID:     "your-official-account-appid",
+//	    ClientSecret: "your-official-account-secret",
 //	    RedirectURL:  "https://yoursite.com/callback",
 //	})
 //
@@ -58,7 +75,7 @@ type WeChatProvider struct {
 //
 //	config.Scopes = []string{"snsapi_base"}  // silent auth, openid only
 //	config.Scopes = []string{"snsapi_userinfo"}  // user confirm, full profile (default)
-func NewWeChatH5Provider(ctx context.Context, config oauth.ProviderConfig) (*WeChatProvider, error) {
+func NewWeChatH5Provider(_ context.Context, config oauth.ProviderConfig) (*WeChatProvider, error) {
 	// Override URLs for H5 authorization
 	config.AuthURL = "https://open.weixin.qq.com/connect/oauth2/authorize"
 	config.TokenURL = "https://api.weixin.qq.com/sns/oauth2/access_token"
@@ -68,23 +85,24 @@ func NewWeChatH5Provider(ctx context.Context, config oauth.ProviderConfig) (*WeC
 		config.Scopes = []string{"snsapi_userinfo"} // Default to full user info
 	}
 
-	provider, err := newWeChatProvider(ctx, config, "h5")
+	provider, err := newWeChatProvider(config, "h5")
 	return provider, err
 }
 
 // NewWeChatWebProvider creates a WeChat provider for Open Platform Website Authorization
 // Use this for PC websites with QR code scan login
+// Requires an approved Website Application on WeChat Open Platform (微信开放平台已审核通过的网站应用)
 //
 // Minimal usage - only ClientID and ClientSecret required:
 //
 //	provider, err := NewWeChatWebProvider(ctx, oauth.ProviderConfig{
-//	    ClientID:     "your-open-platform-appid",
-//	    ClientSecret: "your-open-platform-secret",
+//	    ClientID:     "your-open-platform-website-appid",
+//	    ClientSecret: "your-open-platform-website-secret",
 //	    RedirectURL:  "https://yoursite.com/callback",
 //	})
 //
 // Note: Web authorization only supports "snsapi_login" scope (auto-set as default)
-func NewWeChatWebProvider(ctx context.Context, config oauth.ProviderConfig) (*WeChatProvider, error) {
+func NewWeChatWebProvider(_ context.Context, config oauth.ProviderConfig) (*WeChatProvider, error) {
 	// Override URLs for Web authorization
 	config.AuthURL = "https://open.weixin.qq.com/connect/qrconnect"
 	config.TokenURL = "https://api.weixin.qq.com/sns/oauth2/access_token"
@@ -92,12 +110,20 @@ func NewWeChatWebProvider(ctx context.Context, config oauth.ProviderConfig) (*We
 	// Auto-set the only supported scope for Web authorization
 	config.Scopes = []string{"snsapi_login"} // Always override for Web
 
-	provider, err := newWeChatProvider(ctx, config, "web")
+	provider, err := newWeChatProvider(config, "web")
 	return provider, err
 }
 
 // newWeChatProvider is the internal constructor for WeChat providers
-func newWeChatProvider(ctx context.Context, config oauth.ProviderConfig, authType string) (*WeChatProvider, error) {
+func newWeChatProvider(config oauth.ProviderConfig, authType string) (*WeChatProvider, error) {
+	// Validate required fields
+	if config.ClientID == "" {
+		return nil, fmt.Errorf("client_id is required for WeChat provider")
+	}
+	if config.ClientSecret == "" {
+		return nil, fmt.Errorf("client_secret is required for WeChat provider")
+	}
+
 	// Sanitize language setting
 	language := sanitizeLanguage(config.Extra["language"])
 
@@ -113,13 +139,20 @@ func newWeChatProvider(ctx context.Context, config oauth.ProviderConfig, authTyp
 	} else {
 		// Validate scopes for auth type
 		if authType == "web" {
-			if !containsScope(scopes, "snsapi_login") {
-				scopes = append(scopes, "snsapi_login")
+			// Web authorization only supports snsapi_login
+			validWebScopes := []string{"snsapi_login"}
+			for _, scope := range scopes {
+				if !slices.Contains(validWebScopes, scope) {
+					return nil, fmt.Errorf("invalid scope '%s' for web authorization, only 'snsapi_login' is supported", scope)
+				}
 			}
 		} else {
-			// H5 validation
-			if !containsScope(scopes, "snsapi_userinfo") && !containsScope(scopes, "snsapi_base") {
-				scopes = append(scopes, "snsapi_userinfo")
+			// H5 authorization supports snsapi_base and snsapi_userinfo
+			validH5Scopes := []string{"snsapi_base", "snsapi_userinfo"}
+			for _, scope := range scopes {
+				if !slices.Contains(validH5Scopes, scope) {
+					return nil, fmt.Errorf("invalid scope '%s' for H5 authorization, only 'snsapi_base' and 'snsapi_userinfo' are supported", scope)
+				}
 			}
 		}
 	}
@@ -156,6 +189,21 @@ func newWeChatProvider(ctx context.Context, config oauth.ProviderConfig, authTyp
 	}, nil
 }
 
+// AuthCodeURL generates the URL for the authorization request
+// This method ensures the required "#wechat_redirect" suffix is added for WeChat authorization
+func (p *WeChatProvider) AuthCodeURL(state string, opts ...oauth2.AuthCodeOption) string {
+	// Get the base auth URL from oauth2 config
+	baseURL := p.OAuth2Config().AuthCodeURL(state, opts...)
+
+	// WeChat requires the "#wechat_redirect" fragment for proper authorization
+	// This is required by WeChat's authorization system regardless of auth type
+	if !strings.Contains(baseURL, "#wechat_redirect") {
+		baseURL += "#wechat_redirect"
+	}
+
+	return baseURL
+}
+
 // FetchUser retrieves user information from WeChat
 func (p *WeChatProvider) FetchUser(ctx context.Context, token *oauth2.Token) (*oauth.User, error) {
 	// Ensure TokenType is set for WeChat tokens
@@ -169,14 +217,41 @@ func (p *WeChatProvider) FetchUser(ctx context.Context, token *oauth2.Token) (*o
 		return nil, fmt.Errorf("no openid found in token")
 	}
 
+	// For snsapi_base scope, we can only return basic info with openid
+	// Check token scope to determine available information
+	scope := ""
+	if scopeVal := token.Extra("scope"); scopeVal != nil {
+		if str, ok := scopeVal.(string); ok {
+			scope = str
+		}
+	}
+
+	// If scope is snsapi_base, we can only return openid
+	if scope == "snsapi_base" {
+		user := &oauth.User{
+			UserID:  openid,
+			Token:   token,
+			RawData: make(map[string]any),
+		}
+		// Store available token info
+		user.RawData["openid"] = openid
+		user.RawData["scope"] = scope
+		return user, nil
+	}
+
+	// For snsapi_userinfo or snsapi_login, we can fetch full user info
 	// Build userinfo request URL
 	userInfoURL := fmt.Sprintf("https://api.weixin.qq.com/sns/userinfo?access_token=%s&openid=%s&lang=%s",
 		token.AccessToken, openid, p.language)
 
-	// Get HTTP client from context or use default
-	httpClient := getHTTPClientFromContext(ctx)
+	// Create HTTP request with context (following go-oidc pattern)
+	req, err := http.NewRequest("GET", userInfoURL, nil)
+	if err != nil {
+		return nil, fmt.Errorf("failed to create userinfo request: %w", err)
+	}
 
-	resp, err := httpClient.Get(userInfoURL)
+	// Use context-aware HTTP request (similar to go-oidc's doRequest function)
+	resp, err := doRequest(ctx, req)
 	if err != nil {
 		return nil, fmt.Errorf("failed to get user info: %w", err)
 	}
@@ -192,16 +267,17 @@ func (p *WeChatProvider) FetchUser(ctx context.Context, token *oauth2.Token) (*o
 	}
 
 	var wechatUser struct {
-		OpenID     string `json:"openid"`
-		Nickname   string `json:"nickname"`
-		Sex        int    `json:"sex"`
-		Province   string `json:"province"`
-		City       string `json:"city"`
-		Country    string `json:"country"`
-		HeadImgURL string `json:"headimgurl"`
-		UnionID    string `json:"unionid,omitempty"`
-		ErrCode    int    `json:"errcode,omitempty"`
-		ErrMsg     string `json:"errmsg,omitempty"`
+		OpenID     string   `json:"openid"`
+		Nickname   string   `json:"nickname"`
+		Sex        int      `json:"sex"`
+		Province   string   `json:"province"`
+		City       string   `json:"city"`
+		Country    string   `json:"country"`
+		HeadImgURL string   `json:"headimgurl"`
+		UnionID    string   `json:"unionid,omitempty"`
+		Privilege  []string `json:"privilege,omitempty"`
+		ErrCode    int      `json:"errcode,omitempty"`
+		ErrMsg     string   `json:"errmsg,omitempty"`
 	}
 
 	if err := json.Unmarshal(body, &wechatUser); err != nil {
@@ -213,7 +289,7 @@ func (p *WeChatProvider) FetchUser(ctx context.Context, token *oauth2.Token) (*o
 		return nil, fmt.Errorf("wechat api error: %d - %s", wechatUser.ErrCode, wechatUser.ErrMsg)
 	}
 
-	// Build location string
+	// Build location string (note: according to 2021 announcement, sex and location info may be restricted)
 	location := buildLocation(wechatUser.Country, wechatUser.Province, wechatUser.City)
 
 	user := &oauth.User{
@@ -237,11 +313,17 @@ func (p *WeChatProvider) FetchUser(ctx context.Context, token *oauth2.Token) (*o
 		user.RawData["unionid"] = wechatUser.UnionID
 	}
 
+	// Add privilege info if available
+	if len(wechatUser.Privilege) > 0 {
+		user.RawData["privilege"] = wechatUser.Privilege
+	}
+
 	return user, nil
 }
 
 // Helper functions
 
+// sanitizeLanguage normalizes language codes according to WeChat API requirements
 func sanitizeLanguage(lang string) string {
 	switch strings.ToLower(lang) {
 	case "zh_cn", "zh-cn", "cn":
@@ -255,6 +337,7 @@ func sanitizeLanguage(lang string) string {
 	}
 }
 
+// extractOpenID extracts the openid from the OAuth2 token's extra data
 func extractOpenID(token *oauth2.Token) string {
 	if token == nil {
 		return ""
@@ -269,6 +352,8 @@ func extractOpenID(token *oauth2.Token) string {
 	return ""
 }
 
+// buildLocation constructs a location string from country, province, and city
+// Note: According to WeChat's 2021 announcement, location and gender info may be restricted
 func buildLocation(country, province, city string) string {
 	parts := make([]string, 0, 3)
 
@@ -285,16 +370,6 @@ func buildLocation(country, province, city string) string {
 	return strings.Join(parts, ", ")
 }
 
-// containsScope checks if a scope is present in the scopes slice
-func containsScope(scopes []string, target string) bool {
-	for _, scope := range scopes {
-		if scope == target {
-			return true
-		}
-	}
-	return false
-}
-
 // coalesceURL returns the first non-empty string
 func coalesceURL(values ...string) string {
 	for _, v := range values {
@@ -305,14 +380,22 @@ func coalesceURL(values ...string) string {
 	return ""
 }
 
+// doRequest performs HTTP requests with context awareness, following go-oidc pattern
+// This combines getting HTTP client from context and setting request context in one function
+func doRequest(ctx context.Context, req *http.Request) (*http.Response, error) {
+	client := getHTTPClientFromContext(ctx)
+	return client.Do(req.WithContext(ctx))
+}
+
 // getHTTPClientFromContext gets HTTP client from context, falling back to a default client
+// This follows the same pattern as go-oidc library for context-aware HTTP requests
 func getHTTPClientFromContext(ctx context.Context) *http.Client {
 	if ctx != nil {
 		if client, ok := ctx.Value(oauth2.HTTPClient).(*http.Client); ok && client != nil {
 			return client
 		}
 	}
-	// Default fallback client
+	// Default fallback client with reasonable timeout
 	return &http.Client{
 		Timeout: 30 * time.Second,
 	}
@@ -347,16 +430,20 @@ func (ts *WeChatTokenSource) Token() (*oauth2.Token, error) {
 	return nil, fmt.Errorf("token expired and no refresh token available")
 }
 
-// refreshWeChatToken uses WeChat's specific refresh token endpoint
+// refreshWeChatToken uses WeChat's specific refresh token endpoint with context timeout control
 func (ts *WeChatTokenSource) refreshWeChatToken() (*oauth2.Token, error) {
 	// WeChat's refresh token endpoint
 	refreshURL := fmt.Sprintf("https://api.weixin.qq.com/sns/oauth2/refresh_token?appid=%s&grant_type=refresh_token&refresh_token=%s",
 		ts.config.ClientID, ts.refreshToken)
 
-	// Get HTTP client from context
-	httpClient := getHTTPClientFromContext(ts.ctx)
+	// Create HTTP request with context (following go-oidc pattern)
+	req, err := http.NewRequest("GET", refreshURL, nil)
+	if err != nil {
+		return nil, fmt.Errorf("failed to create refresh request: %w", err)
+	}
 
-	resp, err := httpClient.Get(refreshURL)
+	// Use context-aware HTTP request (similar to go-oidc's doRequest function)
+	resp, err := doRequest(ts.ctx, req)
 	if err != nil {
 		return nil, fmt.Errorf("failed to call refresh endpoint: %w", err)
 	}

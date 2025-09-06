@@ -2,10 +2,8 @@ package providers
 
 import (
 	"context"
-	"encoding/json"
 	"fmt"
-	"io"
-	"net/http"
+	"maps"
 
 	"github.com/coreos/go-oidc/v3/oidc"
 	"golang.org/x/oauth2"
@@ -54,65 +52,84 @@ func NewGoogleProvider(ctx context.Context, config oauth.ProviderConfig) (*Googl
 	}, nil
 }
 
-// FetchUser retrieves user information from Google
+// FetchUser retrieves user information from Google using OIDC standards
 func (p *GoogleProvider) FetchUser(ctx context.Context, token *oauth2.Token) (*oauth.User, error) {
-	client := p.OAuth2Config().Client(ctx, token)
-
-	resp, err := client.Get("https://www.googleapis.com/oauth2/v2/userinfo")
-	if err != nil {
-		return nil, fmt.Errorf("failed to get user info: %w", err)
-	}
-	defer resp.Body.Close()
-
-	if resp.StatusCode != http.StatusOK {
-		return nil, fmt.Errorf("failed to get user info: %s", resp.Status)
-	}
-
-	body, err := io.ReadAll(resp.Body)
-	if err != nil {
-		return nil, fmt.Errorf("failed to read response: %w", err)
-	}
-
-	var googleUser struct {
-		ID            string `json:"id"`
-		Email         string `json:"email"`
-		VerifiedEmail bool   `json:"verified_email"`
-		Name          string `json:"name"`
-		GivenName     string `json:"given_name"`
-		FamilyName    string `json:"family_name"`
-		Picture       string `json:"picture"`
-		Locale        string `json:"locale"`
-	}
-
-	if err := json.Unmarshal(body, &googleUser); err != nil {
-		return nil, fmt.Errorf("failed to unmarshal user info: %w", err)
+	if p.OIDCProvider() == nil {
+		return nil, oauth.ErrOIDCNotSupported
 	}
 
 	user := &oauth.User{
-		UserID:    googleUser.ID,
-		Email:     googleUser.Email,
-		Name:      googleUser.Name,
-		FirstName: googleUser.GivenName,
-		LastName:  googleUser.FamilyName,
-		AvatarURL: googleUser.Picture,
-		Token:     token,
-		RawData:   make(map[string]any),
+		Token:   token,
+		RawData: make(map[string]any),
 	}
 
-	// Store raw data (ignore errors as this is for debugging only)
-	if err := json.Unmarshal(body, &user.RawData); err != nil {
-		// Raw data unmarshaling is optional, just initialize empty map
-		user.RawData = make(map[string]any)
+	// Handle OIDC ID token - Google always provides this
+	if idTokenRaw, ok := token.Extra("id_token").(string); ok {
+		user.IDToken = idTokenRaw
+
+		// Validate and parse ID token
+		idToken, err := p.ValidateIDToken(ctx, idTokenRaw)
+		if err != nil {
+			return nil, fmt.Errorf("failed to validate ID token: %w", err)
+		}
+
+		// Extract Google-specific claims from ID token
+		var claims struct {
+			Subject       string `json:"sub"`
+			Email         string `json:"email"`
+			EmailVerified bool   `json:"email_verified"`
+			Name          string `json:"name"`
+			GivenName     string `json:"given_name"`
+			FamilyName    string `json:"family_name"`
+			Picture       string `json:"picture"`
+			Locale        string `json:"locale"`
+		}
+
+		if err := idToken.Claims(&claims); err != nil {
+			return nil, fmt.Errorf("failed to extract claims from ID token: %w", err)
+		}
+
+		// Map ID token claims to user
+		user.UserID = claims.Subject
+		user.Email = claims.Email
+		user.Name = claims.Name
+		user.FirstName = claims.GivenName
+		user.LastName = claims.FamilyName
+		user.AvatarURL = claims.Picture
+
+		// Store all ID token claims
+		idToken.Claims(&user.IDClaimsRaw)
 	}
 
-	// Handle OIDC ID token if available
-	if p.OIDCProvider() != nil {
-		if idTokenRaw, ok := token.Extra("id_token").(string); ok {
-			user.IDToken = idTokenRaw
+	// For Google, ID token usually contains all needed information,
+	// but we can optionally fetch from UserInfo endpoint for completeness
+	if user.UserID == "" || user.Email == "" {
+		userInfo, err := p.OIDCProvider().UserInfo(ctx, oauth2.StaticTokenSource(token))
+		if err == nil {
+			// Extract claims from UserInfo endpoint
+			var userInfoClaims struct {
+				Subject string `json:"sub"`
+				Email   string `json:"email"`
+				Name    string `json:"name"`
+			}
 
-			// Validate and parse ID token
-			if idToken, err := p.ValidateIDToken(ctx, idTokenRaw); err == nil {
-				idToken.Claims(&user.IDClaimsRaw)
+			if err := userInfo.Claims(&userInfoClaims); err == nil {
+				// Fill missing fields
+				if user.UserID == "" {
+					user.UserID = userInfoClaims.Subject
+				}
+				if user.Email == "" {
+					user.Email = userInfoClaims.Email
+				}
+				if user.Name == "" {
+					user.Name = userInfoClaims.Name
+				}
+
+				// Store UserInfo claims in raw data
+				var allClaims map[string]any
+				if err := userInfo.Claims(&allClaims); err == nil {
+					maps.Copy(user.RawData, allClaims)
+				}
 			}
 		}
 	}

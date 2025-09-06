@@ -8,6 +8,7 @@ import (
 	"net/http"
 
 	"golang.org/x/oauth2"
+	"golang.org/x/oauth2/endpoints"
 
 	oauth "github.com/simp-lee/oauth"
 )
@@ -18,16 +19,14 @@ type GitHubProvider struct {
 }
 
 // NewGitHubProvider creates a new GitHub provider
-func NewGitHubProvider(ctx context.Context, config oauth.ProviderConfig) (*GitHubProvider, error) {
+// Note: ctx parameter is currently unused but maintained for API consistency
+func NewGitHubProvider(_ context.Context, config oauth.ProviderConfig) (*GitHubProvider, error) {
 	oauth2Config := &oauth2.Config{
 		ClientID:     config.ClientID,
 		ClientSecret: config.ClientSecret,
-		Endpoint: oauth2.Endpoint{
-			AuthURL:  "https://github.com/login/oauth/authorize",
-			TokenURL: "https://github.com/login/oauth/access_token",
-		},
-		Scopes:      config.Scopes,
-		RedirectURL: config.RedirectURL,
+		Endpoint:     endpoints.GitHub,
+		Scopes:       config.Scopes,
+		RedirectURL:  config.RedirectURL,
 	}
 
 	// Default scopes for GitHub
