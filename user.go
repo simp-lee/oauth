@@ -72,39 +72,31 @@ func (u *User) GetDisplayName() string {
 // The encryption implementation safely handles already-encrypted tokens by checking for the
 // "enc:v1:" prefix to avoid double-encryption.
 func (u *User) EncryptSensitiveFields(encryption TokenEncryption) error {
-	if encryption == nil || u.Token == nil {
+	if encryption == nil {
 		return nil
 	}
 
-	// Encrypt access token
-	if u.Token.AccessToken != "" {
-		encrypted, err := encryption.Encrypt(u.Token.AccessToken)
-		if err != nil {
-			return fmt.Errorf("failed to encrypt access token: %w", err)
-		}
-		u.Token.AccessToken = encrypted
-	}
-
-	// Encrypt refresh token
-	if u.Token.RefreshToken != "" {
-		encrypted, err := encryption.Encrypt(u.Token.RefreshToken)
-		if err != nil {
-			return fmt.Errorf("failed to encrypt refresh token: %w", err)
-		}
-		u.Token.RefreshToken = encrypted
-	}
-
-	// Encrypt ID token if present
-	if u.IDToken != "" {
-		encrypted, err := encryption.Encrypt(u.IDToken)
-		if err != nil {
-			return fmt.Errorf("failed to encrypt ID token: %w", err)
-		}
-		u.IDToken = encrypted
-	}
-
-	// Encrypt sensitive extra fields in token
+	// Encrypt OAuth2 token fields if token exists
 	if u.Token != nil {
+		// Encrypt access token
+		if u.Token.AccessToken != "" {
+			encrypted, err := encryption.Encrypt(u.Token.AccessToken)
+			if err != nil {
+				return fmt.Errorf("failed to encrypt access token: %w", err)
+			}
+			u.Token.AccessToken = encrypted
+		}
+
+		// Encrypt refresh token
+		if u.Token.RefreshToken != "" {
+			encrypted, err := encryption.Encrypt(u.Token.RefreshToken)
+			if err != nil {
+				return fmt.Errorf("failed to encrypt refresh token: %w", err)
+			}
+			u.Token.RefreshToken = encrypted
+		}
+
+		// Encrypt sensitive extra fields in token
 		extraMap := make(map[string]any)
 		hasExtra := false
 
@@ -129,45 +121,46 @@ func (u *User) EncryptSensitiveFields(encryption TokenEncryption) error {
 		}
 	}
 
+	// Encrypt ID token if present (independent of OAuth2 token)
+	if u.IDToken != "" {
+		encrypted, err := encryption.Encrypt(u.IDToken)
+		if err != nil {
+			return fmt.Errorf("failed to encrypt ID token: %w", err)
+		}
+		u.IDToken = encrypted
+	}
+
 	return nil
 }
 
 // DecryptSensitiveFields decrypts the sensitive user fields using the provided encryption.
 // This includes access token, refresh token, ID token, and sensitive extra fields.
 func (u *User) DecryptSensitiveFields(encryption TokenEncryption) error {
-	if encryption == nil || u.Token == nil {
+	if encryption == nil {
 		return nil
 	}
 
-	// Decrypt access token
-	if u.Token.AccessToken != "" {
-		decrypted, err := encryption.Decrypt(u.Token.AccessToken)
-		if err != nil {
-			return fmt.Errorf("failed to decrypt access token: %w", err)
-		}
-		u.Token.AccessToken = decrypted
-	}
-
-	// Decrypt refresh token
-	if u.Token.RefreshToken != "" {
-		decrypted, err := encryption.Decrypt(u.Token.RefreshToken)
-		if err != nil {
-			return fmt.Errorf("failed to decrypt refresh token: %w", err)
-		}
-		u.Token.RefreshToken = decrypted
-	}
-
-	// Decrypt ID token if present
-	if u.IDToken != "" {
-		decrypted, err := encryption.Decrypt(u.IDToken)
-		if err != nil {
-			return fmt.Errorf("failed to decrypt ID token: %w", err)
-		}
-		u.IDToken = decrypted
-	}
-
-	// Decrypt sensitive extra fields in token
+	// Decrypt OAuth2 token fields if token exists
 	if u.Token != nil {
+		// Decrypt access token
+		if u.Token.AccessToken != "" {
+			decrypted, err := encryption.Decrypt(u.Token.AccessToken)
+			if err != nil {
+				return fmt.Errorf("failed to decrypt access token: %w", err)
+			}
+			u.Token.AccessToken = decrypted
+		}
+
+		// Decrypt refresh token
+		if u.Token.RefreshToken != "" {
+			decrypted, err := encryption.Decrypt(u.Token.RefreshToken)
+			if err != nil {
+				return fmt.Errorf("failed to decrypt refresh token: %w", err)
+			}
+			u.Token.RefreshToken = decrypted
+		}
+
+		// Decrypt sensitive extra fields in token
 		extraMap := make(map[string]any)
 		hasExtra := false
 
@@ -190,6 +183,15 @@ func (u *User) DecryptSensitiveFields(encryption TokenEncryption) error {
 		if hasExtra {
 			u.Token = u.Token.WithExtra(extraMap)
 		}
+	}
+
+	// Decrypt ID token if present (independent of OAuth2 token)
+	if u.IDToken != "" {
+		decrypted, err := encryption.Decrypt(u.IDToken)
+		if err != nil {
+			return fmt.Errorf("failed to decrypt ID token: %w", err)
+		}
+		u.IDToken = decrypted
 	}
 
 	return nil

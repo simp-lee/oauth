@@ -141,3 +141,149 @@ type mockTokenSource struct {
 func (m *mockTokenSource) Token() (*oauth2.Token, error) {
 	return m.token, nil
 }
+
+// TestIDTokenEncryptionWithoutOAuth2Token verifies that IDToken can be encrypted/decrypted
+// even when the OAuth2 Token is nil (rare but possible OIDC-only scenario)
+func TestIDTokenEncryptionWithoutOAuth2Token(t *testing.T) {
+	// Create encryption instance
+	encryption := NewAESTokenEncryptionFromString("test-key-32-characters-minimum!")
+
+	// Create user with only IDToken, no OAuth2 token
+	user := &User{
+		Provider: "test-oidc",
+		UserID:   "test-user-123",
+		IDToken:  "test-id-token-jwt",
+		Token:    nil, // No OAuth2 token
+	}
+
+	// Test encryption
+	err := user.EncryptSensitiveFields(encryption)
+	if err != nil {
+		t.Fatalf("Failed to encrypt user fields: %v", err)
+	}
+
+	// Verify IDToken is encrypted
+	if user.IDToken == "test-id-token-jwt" {
+		t.Error("IDToken should be encrypted even when OAuth2 Token is nil")
+	}
+
+	// Verify other fields remain unchanged
+	if user.Provider != "test-oidc" {
+		t.Error("Provider should not be affected by encryption")
+	}
+	if user.UserID != "test-user-123" {
+		t.Error("UserID should not be affected by encryption")
+	}
+
+	// Test decryption
+	err = user.DecryptSensitiveFields(encryption)
+	if err != nil {
+		t.Fatalf("Failed to decrypt user fields: %v", err)
+	}
+
+	// Verify IDToken is restored
+	if user.IDToken != "test-id-token-jwt" {
+		t.Errorf("IDToken should be decrypted back to original value, got: %s", user.IDToken)
+	}
+}
+
+// TestMixedTokenScenarios tests various combinations of Token and IDToken presence
+func TestMixedTokenScenarios(t *testing.T) {
+	encryption := NewAESTokenEncryptionFromString("test-key-32-characters-minimum!")
+
+	testCases := []struct {
+		name        string
+		hasToken    bool
+		hasIDToken  bool
+		description string
+	}{
+		{
+			name:        "Both Token and IDToken present",
+			hasToken:    true,
+			hasIDToken:  true,
+			description: "Normal OAuth2 + OIDC scenario",
+		},
+		{
+			name:        "Only Token present",
+			hasToken:    true,
+			hasIDToken:  false,
+			description: "OAuth2 only scenario",
+		},
+		{
+			name:        "Only IDToken present",
+			hasToken:    false,
+			hasIDToken:  true,
+			description: "OIDC only scenario (rare)",
+		},
+		{
+			name:        "Neither Token nor IDToken present",
+			hasToken:    false,
+			hasIDToken:  false,
+			description: "Empty scenario",
+		},
+	}
+
+	for _, tc := range testCases {
+		t.Run(tc.name, func(t *testing.T) {
+			user := &User{Provider: "test"}
+
+			// Set up test data based on scenario
+			if tc.hasToken {
+				user.Token = &oauth2.Token{
+					AccessToken:  "test-access",
+					RefreshToken: "test-refresh",
+				}
+			}
+			if tc.hasIDToken {
+				user.IDToken = "test-id-token"
+			}
+
+			// Store original values for comparison
+			originalAccessToken := ""
+			originalRefreshToken := ""
+			if user.Token != nil {
+				originalAccessToken = user.Token.AccessToken
+				originalRefreshToken = user.Token.RefreshToken
+			}
+			originalIDToken := user.IDToken
+
+			// Test encryption
+			err := user.EncryptSensitiveFields(encryption)
+			if err != nil {
+				t.Fatalf("Encryption failed for scenario '%s': %v", tc.description, err)
+			}
+
+			// Verify encryption worked for present fields
+			if tc.hasToken && user.Token != nil {
+				if originalAccessToken != "" && user.Token.AccessToken == originalAccessToken {
+					t.Error("Access token should be encrypted")
+				}
+				if originalRefreshToken != "" && user.Token.RefreshToken == originalRefreshToken {
+					t.Error("Refresh token should be encrypted")
+				}
+			}
+			if tc.hasIDToken && user.IDToken == originalIDToken {
+				t.Error("ID token should be encrypted")
+			}
+
+			// Test decryption
+			err = user.DecryptSensitiveFields(encryption)
+			if err != nil {
+				t.Fatalf("Decryption failed for scenario '%s': %v", tc.description, err)
+			}
+
+			// Verify decryption restored original values
+			if tc.hasToken && user.Token != nil {
+				if user.Token.AccessToken != originalAccessToken {
+					t.Errorf("Access token not restored correctly: expected '%s', got '%s'", originalAccessToken, user.Token.AccessToken)
+				}
+				if user.Token.RefreshToken != originalRefreshToken {
+					t.Errorf("Refresh token not restored correctly: expected '%s', got '%s'", originalRefreshToken, user.Token.RefreshToken)
+				}
+			}
+			if user.IDToken != originalIDToken {
+				t.Errorf("ID token not restored correctly: expected '%s', got '%s'", originalIDToken, user.IDToken)
+			}
+		})
+	}
+}
