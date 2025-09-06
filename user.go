@@ -3,12 +3,10 @@ package oauth
 import (
 	"fmt"
 
-	"github.com/coreos/go-oidc/v3/oidc"
 	"golang.org/x/oauth2"
 )
 
 // User contains the information common amongst most OAuth2 providers.
-// Inspired by goth.User but tailored for modern applications.
 type User struct {
 	// Provider information
 	Provider string `json:"provider"`
@@ -28,7 +26,6 @@ type User struct {
 
 	// OIDC-specific information (if available)
 	IDToken     string         `json:"id_token,omitempty"`
-	IDClaims    oidc.IDToken   `json:"-"` // Not serialized, use IDClaimsRaw for JSON
 	IDClaimsRaw map[string]any `json:"id_claims,omitempty"`
 
 	// All the "raw" data from the provider can be found in the `RawData` field.
@@ -64,11 +61,9 @@ func (u *User) GetDisplayName() string {
 }
 
 // EncryptSensitiveFields encrypts the sensitive user fields using the provided encryption.
-// Only encrypts AccessToken and RefreshToken to avoid potential data loss with Token.Extra fields.
-// ID Token should be stored in User.IDToken field and encrypted there if needed.
 func (u *User) EncryptSensitiveFields(encryption TokenEncryption) error {
 	if encryption == nil || u.Token == nil {
-		return nil // No encryption provided or no token
+		return nil
 	}
 
 	// Encrypt access token
@@ -102,10 +97,9 @@ func (u *User) EncryptSensitiveFields(encryption TokenEncryption) error {
 }
 
 // DecryptSensitiveFields decrypts the sensitive user fields using the provided encryption.
-// Only decrypts AccessToken and RefreshToken to avoid potential data loss with Token.Extra fields.
 func (u *User) DecryptSensitiveFields(encryption TokenEncryption) error {
 	if encryption == nil || u.Token == nil {
-		return nil // No encryption provided or no token
+		return nil
 	}
 
 	// Decrypt access token

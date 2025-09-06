@@ -8,6 +8,7 @@ import (
 	"encoding/base64"
 	"fmt"
 	"io"
+	"strings"
 )
 
 // TokenEncryption defines the interface for token encryption operations.
@@ -44,9 +45,15 @@ func NewAESTokenEncryptionFromString(keyString string) *AESTokenEncryption {
 }
 
 // Encrypt encrypts a plaintext token using AES-256-GCM and returns base64-encoded result.
+// If the input is already encrypted (has the "enc:" prefix), it returns the input unchanged.
 func (e *AESTokenEncryption) Encrypt(plaintext string) (string, error) {
 	if plaintext == "" {
 		return "", nil // Don't encrypt empty strings
+	}
+
+	// Check if already encrypted (has our encryption prefix)
+	if strings.HasPrefix(plaintext, "enc:") {
+		return plaintext, nil // Already encrypted, return as-is
 	}
 
 	// Create cipher block
@@ -70,15 +77,20 @@ func (e *AESTokenEncryption) Encrypt(plaintext string) (string, error) {
 	// Encrypt the plaintext
 	ciphertext := gcm.Seal(nonce, nonce, []byte(plaintext), nil)
 
-	// Return base64-encoded result (RawURLEncoding for URL-safe tokens)
-	return base64.RawURLEncoding.EncodeToString(ciphertext), nil
+	// Return with encryption prefix and base64-encoded result
+	encoded := base64.RawURLEncoding.EncodeToString(ciphertext)
+	return "enc:" + encoded, nil
 }
 
 // Decrypt decrypts a base64-encoded ciphertext using AES-256-GCM.
+// Handles both prefixed ("enc:") and legacy non-prefixed encrypted data.
 func (e *AESTokenEncryption) Decrypt(ciphertext string) (string, error) {
 	if ciphertext == "" {
 		return "", nil // Don't decrypt empty strings
 	}
+
+	// Handle prefixed encrypted data
+	ciphertext = strings.TrimPrefix(ciphertext, "enc:")
 
 	// Decode from base64 (RawURLEncoding for URL-safe tokens)
 	data, err := base64.RawURLEncoding.DecodeString(ciphertext)
@@ -105,10 +117,10 @@ func (e *AESTokenEncryption) Decrypt(ciphertext string) (string, error) {
 
 	// Extract nonce and ciphertext
 	nonce := data[:gcm.NonceSize()]
-	ciphertext_bytes := data[gcm.NonceSize():]
+	ciphertextBytes := data[gcm.NonceSize():]
 
 	// Decrypt
-	plaintext, err := gcm.Open(nil, nonce, ciphertext_bytes, nil)
+	plaintext, err := gcm.Open(nil, nonce, ciphertextBytes, nil)
 	if err != nil {
 		return "", fmt.Errorf("failed to decrypt: %w", err)
 	}

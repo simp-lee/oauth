@@ -99,8 +99,9 @@ func (m *Memory) Close() error {
 	return nil
 }
 
-// Size returns the number of items currently stored (including expired but not yet cleaned up items).
-func (m *Memory) Size() int {
+// size returns the number of items currently stored (including expired but not yet cleaned up items).
+// This is used internally for testing purposes.
+func (m *Memory) size() int {
 	m.mu.RLock()
 	defer m.mu.RUnlock()
 	return len(m.items)

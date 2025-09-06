@@ -1,30 +1,46 @@
 package main
 
 import (
+	"context"
 	"encoding/json"
 	"log"
 	"net/http"
 	"os"
 
 	"github.com/simp-lee/oauth"
-	_ "github.com/simp-lee/oauth/providers/wechat"
+	"github.com/simp-lee/oauth/providers"
 )
 
 // Example: Enable token encryption and demonstrate decryption helpers.
 func main() {
 	cfg := oauth.DefaultConfig("http://localhost:8082")
-	cfg.AddProvider("wechat",
-		os.Getenv("WECHAT_APP_ID"),
-		os.Getenv("WECHAT_APP_SECRET"),
-		"snsapi_login",
-	)
-	cfg.EnableTokenEncryption(getEnv("OAUTH_ENC_KEY", "a-very-strong-secret-key-with-sufficient-length"))
+
+	// Enable encryption by setting encryption key
+	cfg.EncryptionKey = getEnv("OAUTH_ENC_KEY", "a-very-strong-secret-key-with-sufficient-length")
 
 	svc, err := oauth.NewService(cfg)
 	if err != nil {
 		log.Fatalf("create service: %v", err)
 	}
 	defer svc.Close()
+
+	// Create and register WeChat provider
+	wechatProvider, err := providers.CreateProvider(context.Background(), oauth.ProviderConfig{
+		Name:         "wechat",
+		Type:         "wechat",
+		ClientID:     os.Getenv("WECHAT_APP_ID"),
+		ClientSecret: os.Getenv("WECHAT_APP_SECRET"),
+		RedirectURL:  "http://localhost:8082/auth/callback/wechat",
+		Scopes:       []string{"snsapi_login"},
+		Extra:        map[string]string{"language": "zh_CN"},
+	})
+	if err != nil {
+		log.Fatalf("create wechat provider: %v", err)
+	}
+
+	if err := svc.RegisterProvider(wechatProvider); err != nil {
+		log.Fatalf("register wechat provider: %v", err)
+	}
 
 	http.HandleFunc("/login", func(w http.ResponseWriter, r *http.Request) {
 		url, err := svc.BeginAuth(r.Context(), "wechat")

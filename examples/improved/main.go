@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"github.com/simp-lee/oauth"
+	"github.com/simp-lee/oauth/providers"
 )
 
 // 演示改进后的Context使用和资源管理
@@ -21,25 +22,43 @@ func main() {
 
 	// BaseURL必须是你应用的公共URL
 	cfg := oauth.DefaultConfig("http://localhost:8080")
-	cfg.AddProvider("github",
-		getEnv("GITHUB_CLIENT_ID", "your-github-client-id"),
-		getEnv("GITHUB_CLIENT_SECRET", "your-github-client-secret"),
-		"user:email",
-	)
-
-	// 可选：添加Google提供商（使用改进的Context参数）
-	if googleClientID := getEnv("GOOGLE_CLIENT_ID", ""); googleClientID != "" {
-		cfg.AddProvider("google",
-			googleClientID,
-			getEnv("GOOGLE_CLIENT_SECRET", "your-google-client-secret"),
-			"openid", "profile", "email",
-		)
-	}
 
 	// 创建OAuth服务
 	svc, err := oauth.NewService(cfg)
 	if err != nil {
 		log.Fatalf("创建OAuth服务失败: %v", err)
+	}
+
+	// Register GitHub provider
+	githubProvider, err := providers.CreateProvider(context.Background(), oauth.ProviderConfig{
+		Name:         "github",
+		Type:         "github",
+		ClientID:     getEnv("GITHUB_CLIENT_ID", "your-github-client-id"),
+		ClientSecret: getEnv("GITHUB_CLIENT_SECRET", "your-github-client-secret"),
+		Scopes:       []string{"user:email"},
+	})
+	if err != nil {
+		log.Fatal(err)
+	}
+	if err := svc.RegisterProvider(githubProvider); err != nil {
+		log.Fatal(err)
+	}
+
+	// 可选：添加Google提供商
+	if googleClientID := getEnv("GOOGLE_CLIENT_ID", ""); googleClientID != "" {
+		googleProvider, err := providers.CreateProvider(context.Background(), oauth.ProviderConfig{
+			Name:         "google",
+			Type:         "google",
+			ClientID:     googleClientID,
+			ClientSecret: getEnv("GOOGLE_CLIENT_SECRET", "your-google-client-secret"),
+			Scopes:       []string{"openid", "profile", "email"},
+		})
+		if err != nil {
+			log.Fatal(err)
+		}
+		if err := svc.RegisterProvider(googleProvider); err != nil {
+			log.Fatal(err)
+		}
 	}
 
 	// 确保服务会被正确关闭

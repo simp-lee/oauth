@@ -11,9 +11,10 @@ Clean, idiomatic OAuth 2.0 for Go. Inspired by [goth](https://github.com/markbat
 - **Simple API**: BeginAuth → CompleteAuth, minimal boilerplate
 - **Secure defaults**: state validation (CSRF), strict provider registration, sane timeouts
 - **PKCE support**: Enhanced security for public clients and SPAs
+- **Smart configuration**: Auto-configured scopes and endpoints - convention over configuration
 - **Token encryption**: AES‑256‑GCM for access/refresh tokens and sensitive extras (optional)
 - **Pluggable storage**: in‑memory (default) and Redis; easy to add custom stores
-- **Provider registry**: built-in support for Google, GitHub, and generic OIDC; extensible for custom providers
+- **Provider registry**: built-in support for Google, GitHub, WeChat, and generic OIDC; extensible for custom providers
 - **Multiple instances**: Support multiple instances of the same provider type with clear type/name separation
 - **Concurrent initialization**: Limited concurrency for faster startup with multiple OIDC providers
 
@@ -47,15 +48,6 @@ func main() {
         CallbackPath: "/auth/callback",
         StateTimeout: 10 * time.Minute,
         EnablePKCE:   true, // Recommended for enhanced security
-        Providers: map[string]oauth.ProviderConfig{
-            "github": {
-                Name:         "github",         // Instance name for registration
-                Type:         "github",         // Provider type (optional, defaults to Name for backward compatibility)
-                ClientID:     "your-github-client-id",
-                ClientSecret: "your-github-client-secret",
-                Scopes:       []string{"user:email"},
-            },
-        },
         ErrorHandler: func(err error) {
             log.Printf("OAuth error: %v", err)
         },
@@ -66,6 +58,19 @@ func main() {
         log.Fatal(err) 
     }
     defer svc.Close()
+
+    // Register GitHub provider
+    err = svc.RegisterProvider(&providers.GitHubProvider{
+        BaseProvider: oauth.NewProvider("github", &oauth2.Config{
+            ClientID:     "your-github-client-id",
+            ClientSecret: "your-github-client-secret",
+            Scopes:       []string{"user:email"},
+            Endpoint:     github.Endpoint,
+        }),
+    })
+    if err != nil {
+        log.Fatal(err)
+    }
 
     http.HandleFunc("/login", func(w http.ResponseWriter, r *http.Request) {
         url, err := svc.BeginAuth(r.Context(), "github")
@@ -93,30 +98,23 @@ func main() {
 
 ```go
 type Config struct {
-    BaseURL          string                    // optional for dev/testing; e.g. https://example.com
-    CallbackPath     string                    // default: "/auth/callback"
-    Providers        map[string]ProviderConfig // optional; auto-registered with concurrent OIDC discovery
-    StateTimeout     time.Duration             // default: 10m
-    HTTPTimeout      time.Duration             // default: 30s (if HTTPClient is nil)
-    HTTPClient       *http.Client              // optional; overrides HTTPTimeout
-    EnableEncryption bool                      // optional; enable AES‑GCM for tokens
-    EncryptionKey    string                    // required if EnableEncryption is true
-    EnablePKCE       bool                      // optional; enable PKCE for enhanced security
-    InitContext      context.Context           // optional; context for provider initialization
-    ErrorHandler     func(error)               // optional; receives contextual error information
+    BaseURL          string        // optional for dev/testing; e.g. https://example.com
+    CallbackPath     string        // default: "/auth/callback"
+    StateTimeout     time.Duration // default: 10m
+    HTTPTimeout      time.Duration // default: 30s (if HTTPClient is nil)
+    HTTPClient       *http.Client  // optional; overrides HTTPTimeout
+    EnableEncryption bool          // optional; enable AES‑GCM for tokens
+    EncryptionKey    string        // required if EnableEncryption is true
+    EnablePKCE       bool          // optional; enable PKCE for enhanced security
+    ErrorHandler     func(error)   // optional; receives contextual error information
 }
 
-// Helpers
-cfg := oauth.DefaultConfig(baseURL)           // sensible defaults
-cfg.AddProvider("wechat", appID, secret, "snsapi_login")
-cfg.EnableTokenEncryption("your-32+ byte key")
-cfg.SetHTTPTimeout(20 * time.Second)
+// Note: Providers must be registered programmatically using svc.RegisterProvider()
 ```
 
 Notes
 - BaseURL can be omitted for development/testing (defaults to localhost).
-- If cfg.Providers is not empty, built-in providers will be auto-registered based on configuration.
-- You can also skip cfg.Providers entirely and register providers programmatically via Service.RegisterProvider.
+- Providers must be registered programmatically via Service.RegisterProvider after creating the service.
 - ClientSecret is optional for PKCE flows (public clients like SPAs).
 
 ### ProviderConfig
@@ -131,7 +129,7 @@ type ProviderConfig struct {
     RedirectURL  string            // optional override
     AuthURL      string            // optional override (for non-standard providers)
     TokenURL     string            // optional override
-    UserInfoURL  string            // optional override
+    UserInfoURL  string            // optional override (currently unused, reserved for future enhancement)
     IssuerURL    string            // OIDC issuer URL (for generic OIDC providers)
     Extra        map[string]string // provider-specific extras
 }
@@ -143,58 +141,51 @@ Built-in providers:
 - **Google**: Supports OAuth2 and OIDC with automatic endpoint discovery
 - **GitHub**: OAuth2 support with user profile and email fetching  
 - **Generic OIDC**: Automatic endpoint discovery for any OIDC-compliant provider
-- **WeChat**: Available in providers/wechat package (requires manual import and registration)
+- **WeChat**: Multiple authorization types supported (H5, Web, Mobile) with custom refresh token implementation
 
-### Automatic Registration
+### WeChat Authorization Types
 
-Providers are automatically registered based on your configuration:
+WeChat supports different authorization flows for different use cases. **New in v2**: Simplified API with automatic scope configuration!
 
 ```go
-config := &oauth.Config{
-    BaseURL: "https://example.com",
-    Providers: map[string]oauth.ProviderConfig{
-        "google": {
-            Name:         "google",
-            Type:         "google",
-            ClientID:     "your-google-client-id",
-            ClientSecret: "your-google-client-secret",
-            Scopes:       []string{"openid", "profile", "email"},
-        },
-        "github": {
-            Name:         "github",
-            Type:         "github",
-            ClientID:     "your-github-client-id", 
-            ClientSecret: "your-github-client-secret",
-            Scopes:       []string{"user:email"},
-        },
-        "custom-oidc": {
-            Name:         "custom-oidc",          // Instance name for registration
-            Type:         "generic-oidc",        // Provider type
-            ClientID:     "your-oidc-client-id",
-            ClientSecret: "your-oidc-client-secret",
-            IssuerURL:    "https://your-oidc-provider.com",
-            Scopes:       []string{"openid", "profile", "email"},
-        },
-        // Multiple instances of the same provider type
-        "google-staging": {
-            Name:         "google-staging",
-            Type:         "google",
-            ClientID:     "staging-client-id",
-            ClientSecret: "staging-client-secret",
-            Scopes:       []string{"openid", "profile", "email"},
-        },
-    },
-}
-svc, _ := oauth.NewService(config) // All providers auto-registered with concurrent OIDC discovery
+import "github.com/simp-lee/oauth/providers"
+
+// 1. WeChat Service Account Web Authorization (微信服务号网页授权)
+// For webpages opened within WeChat built-in browser
+h5Provider, err := providers.NewWeChatH5Provider(ctx, oauth.ProviderConfig{
+    ClientID:     "service-account-appid",
+    ClientSecret: "service-account-secret", 
+    RedirectURL:  "https://yoursite.com/callback",
+    // ✨ Scopes automatically set to ["snsapi_userinfo"] - no configuration needed!
+    // Override if needed: Scopes: []string{"snsapi_base"} for silent auth
+})
+
+// 2. WeChat Open Platform Website Authorization (微信开放平台网站授权)  
+// For PC websites with QR code scan login
+webProvider, err := providers.NewWeChatWebProvider(ctx, oauth.ProviderConfig{
+    ClientID:     "open-platform-appid",
+    ClientSecret: "open-platform-secret",
+    RedirectURL:  "https://yoursite.com/callback", 
+    // ✨ Scopes automatically set to ["snsapi_login"] - no configuration needed!
+    // Cannot be overridden - required by WeChat Open Platform
+})
 ```
 
-### Manual Registration
+**Key Benefits:**
+- 🎯 **Convention over configuration**: Just provide your credentials
+- 🔒 **Correct by default**: Auto-configured scopes match WeChat's requirements  
+- 🚀 **Faster setup**: No need to remember WeChat-specific scope names
+- 🛡️ **Error prevention**: Prevents invalid scope configurations
 
-You can also register providers programmatically:
+See [examples/wechat-types](examples/wechat-types) for complete working examples.
+
+### Manual Provider Registration
+
+You can register providers programmatically after creating the service:
 
 ```go
 // Register a generic OIDC provider programmatically
-provider, err := oauth.NewGenericOIDCProvider(ctx, oauth.ProviderConfig{
+provider, err := providers.CreateProvider(ctx, oauth.ProviderConfig{
     Name:      "keycloak",
     Type:      "generic-oidc", 
     ClientID:  "client-id",
@@ -206,21 +197,6 @@ if err != nil {
     return err
 }
 err = svc.RegisterProvider(provider)
-
-// Register WeChat (requires import)
-import "github.com/simp-lee/oauth/providers/wechat"
-
-wechatProvider, err := wechat.New(oauth.ProviderConfig{
-    ClientID:     "your-wechat-appid",
-    ClientSecret: "your-wechat-secret",
-    Extra: map[string]string{
-        "language": "zh_CN", // zh_CN, zh_TW, en
-    },
-})
-if err != nil {
-    return err
-}
-svc.RegisterProvider(wechatProvider)
 ```
 
 ### HTTP Client Configuration
@@ -300,8 +276,9 @@ config := &oauth.Config{
 // Tokens are automatically encrypted when returned from CompleteAuth
 user, err := svc.CompleteAuth(ctx, params)
 
-// Decrypt for API calls (decrypt in-place)
-err = user.DecryptSensitiveFields(svc.tokenEncryption)
+// To decrypt for API calls, get the encryption interface from the service
+encryption := svc.GetTokenEncryption()
+err = user.DecryptSensitiveFields(encryption)
 // Now user.Token contains decrypted values for API usage
 ```
 
@@ -337,14 +314,21 @@ config := &oauth.Config{
 
 ### Token Refresh
 
-The library uses the standard `golang.org/x/oauth2` approach for token refresh. Instead of a custom `RefreshToken` method, use the built-in `TokenSource` mechanism:
+The library uses the standard `golang.org/x/oauth2` approach for token refresh. All providers implement the `TokenSource` method for unified token handling:
 
 ```go
-// Get provider and create TokenSource
-provider, _ := svc.GetProvider("google")
-tokenSource := provider.OAuth2Config().TokenSource(ctx, user.Token)
+// Get provider and create TokenSource (works for all providers)
+provider, _ := svc.GetProvider("wechat") // or "google", "github", etc.
 
-// Get fresh token (automatically refreshes if needed)
+// If using encryption, decrypt tokens first
+if svc.IsEncryptionEnabled() {
+    user.DecryptSensitiveFields(svc.GetTokenEncryption())
+}
+
+// All providers now have a unified TokenSource method
+tokenSource := provider.TokenSource(ctx, user.Token)
+
+// Get fresh token (automatically uses the correct refresh endpoint)
 freshToken, err := tokenSource.Token()
 if err != nil {
     // Handle refresh error
@@ -352,13 +336,21 @@ if err != nil {
 
 // Update user's token
 user.Token = freshToken
+
+// Re-encrypt if needed
+if svc.IsEncryptionEnabled() {
+    user.EncryptSensitiveFields(svc.GetTokenEncryption())
+}
 ```
 
+**Note**: Providers with custom refresh endpoints (like WeChat) automatically use their specialized implementation, while standard OAuth2 providers (Google, GitHub) use the default implementation.
+
 This approach provides:
-- **Standard OAuth2 flow**: Uses the official `golang.org/x/oauth2` patterns
+- **Unified interface**: All providers use the same `TokenSource` method
 - **Automatic refresh**: TokenSource handles expiration checking and refresh
+- **Provider-specific handling**: Custom refresh endpoints are automatically handled
+- **Standard OAuth2 flow**: Uses the official `golang.org/x/oauth2` patterns
 - **Better error handling**: Standard OAuth2 error types
-- **Simpler API**: No custom refresh methods to maintain
 
 PKCE is automatically handled in BeginAuth and CompleteAuth when enabled.
 
@@ -393,8 +385,10 @@ func (s *Service) BeginAuth(ctx context.Context, provider string) (authURL strin
 func (s *Service) CompleteAuth(ctx context.Context, params url.Values) (*User, error)
 func (s *Service) RegisterProvider(p Provider) error
 func (s *Service) GetProvider(name string) (Provider, bool)
+func (s *Service) GetTokenSource(ctx context.Context, providerName string, token *oauth2.Token) (oauth2.TokenSource, error)
 func (s *Service) ListProviders() []string
 func (s *Service) IsEncryptionEnabled() bool
+func (s *Service) GetTokenEncryption() TokenEncryption
 func (s *Service) Close() error
 ```
 
@@ -402,11 +396,12 @@ func (s *Service) Close() error
 
 ```go
 type Provider interface {
-    Name() string
+    Name() string                            // Returns unique provider name for callback routing and registration lookup
     OAuth2Config() *oauth2.Config
+    TokenSource(ctx context.Context, token *oauth2.Token) oauth2.TokenSource // Unified token refresh handling
     FetchUser(ctx context.Context, token *oauth2.Token) (*User, error)
     OIDCProvider() *oidc.Provider
-    ValidateIDToken(ctx context.Context, idToken string) (oidc.IDToken, error)
+    ValidateIDToken(ctx context.Context, idToken string) (*oidc.IDToken, error)
 }
 ```
 
@@ -425,8 +420,7 @@ type User struct {
     Location    string                 `json:"location,omitempty"`
     Token       *oauth2.Token          `json:"token"`
     IDToken     string                 `json:"id_token,omitempty"`
-    IDClaims    oidc.IDToken           `json:"-"`
-    IDClaimsRaw map[string]interface{} `json:"id_claims,omitempty"`
+    IDClaimsRaw map[string]any         `json:"id_claims,omitempty"`
     RawData     map[string]any         `json:"raw_data,omitempty"`
 }
 
@@ -439,10 +433,10 @@ func (u *User) DecryptSensitiveFields(encryption TokenEncryption) error
 ### Configuration Helpers
 
 ```go
-func CreateProvider(ctx context.Context, config ProviderConfig) (Provider, error)
+func providers.CreateProvider(ctx context.Context, config ProviderConfig) (Provider, error)
 func NewGoogleProvider(ctx context.Context, config ProviderConfig) (*GoogleProvider, error)
 func NewGitHubProvider(ctx context.Context, config ProviderConfig) (*GitHubProvider, error)
-func NewGenericOIDCProvider(ctx context.Context, config ProviderConfig) (*GenericOIDCProvider, error)
+func NewOIDCProvider(ctx context.Context, config ProviderConfig) (*OIDCProvider, error)
 ```
 
 ## Error Handling
@@ -456,8 +450,6 @@ var (
     ErrProviderNotFound      = errors.New("oauth: provider not found")
     ErrMissingState         = errors.New("oauth: missing state parameter")
     ErrInvalidState         = errors.New("oauth: invalid or expired state")
-    ErrProviderMismatch     = errors.New("oauth: provider mismatch")
-    ErrInvalidToken         = errors.New("oauth: invalid or expired token")
     ErrMissingCode          = errors.New("oauth: missing authorization code")
     ErrOIDCNotSupported     = errors.New("oauth: OIDC not supported by this provider")
     ErrDuplicateProviderName = errors.New("oauth: duplicate provider name")
@@ -500,15 +492,12 @@ config := &oauth.Config{
         // Receives contextual error information like:
         // "oauth operation 'auto-register' failed for provider 'custom-oidc': ..."
         log.Printf("OAuth error: %v", err)
-    },
-}
-
 type Provider interface {
     Name() string
     OAuth2Config() *oauth2.Config
     FetchUser(ctx context.Context, token *oauth2.Token) (*User, error)
     OIDCProvider() *oidc.Provider
-    ValidateIDToken(ctx context.Context, idToken string) (oidc.IDToken, error)
+    ValidateIDToken(ctx context.Context, idToken string) (*oidc.IDToken, error)
 }
 ```
 
@@ -530,23 +519,6 @@ type User struct {
     IDClaimsRaw map[string]interface{} // OIDC claims (if available)
     RawData   map[string]any       // Raw provider data
 }
-```
-
-## Errors
-
-```go
-var (
-    ErrProviderNotFound = errors.New("oauth: provider not found")
-    ErrMissingState     = errors.New("oauth: missing state parameter")
-    ErrInvalidState     = errors.New("oauth: invalid or expired state")
-    ErrProviderMismatch = errors.New("oauth: provider mismatch")
-    ErrInvalidToken     = errors.New("oauth: invalid or expired token")
-    ErrMissingCode      = errors.New("oauth: missing authorization code")
-    ErrOIDCNotSupported = errors.New("oauth: OIDC not supported by this provider")
-)
-
-type ConfigError struct { Field, Message string }
-type ProviderError struct { Provider, Code, Message string }
 ```
 
 ## Examples
@@ -585,7 +557,11 @@ config := &oauth.Config{
 }
 
 // Use Redis for session storage
-redisStore := sessionstore.NewRedis("localhost:6379", "", 0)
+rdb := redis.NewClient(&redis.Options{Addr: "localhost:6379"})
+redisStore, err := sessionstore.NewRedis(rdb, context.Background())
+if err != nil {
+    log.Fatal(err)
+}
 svc, err := oauth.NewService(config, redisStore)
 if err != nil {
     log.Fatal(err)
@@ -630,11 +606,6 @@ func gracefulShutdown(svc *oauth.Service) {
 ## License
 
 MIT License. See [LICENSE](LICENSE) for details.
-
-
-
-
-
 
 
 

@@ -10,10 +10,8 @@ var (
 	ErrProviderNotFound = errors.New("oauth: provider not found")
 	ErrMissingState     = errors.New("oauth: missing state parameter")
 	ErrInvalidState     = errors.New("oauth: invalid or expired state")
-	ErrInvalidToken     = errors.New("oauth: invalid or expired token")
 	ErrMissingCode      = errors.New("oauth: missing authorization code")
 	ErrOIDCNotSupported = errors.New("oauth: OIDC not supported by this provider")
-	ErrNoRefreshToken   = errors.New("oauth: no refresh token available")
 	// ErrDuplicateProviderName indicates RegisterProvider called with an alias
 	// that is already in use. This avoids surprising silent overrides.
 	ErrDuplicateProviderName = errors.New("oauth: duplicate provider name")

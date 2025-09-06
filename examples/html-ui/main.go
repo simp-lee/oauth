@@ -1,6 +1,7 @@
 package main
 
 import (
+	"context"
 	"encoding/json"
 	"html/template"
 	"log"
@@ -10,24 +11,34 @@ import (
 	"time"
 
 	"github.com/simp-lee/oauth"
-	_ "github.com/simp-lee/oauth/providers/wechat"
+	"github.com/simp-lee/oauth/providers"
 )
 
 // Example: Minimal HTML UI to start login and show authenticated user profile.
 func main() {
 	cfg := oauth.DefaultConfig("http://localhost:8083")
-	cfg.AddProvider("wechat",
-		getEnv("WECHAT_APP_ID", "your-wechat-app-id"),
-		getEnv("WECHAT_APP_SECRET", "your-wechat-app-secret"),
-		"snsapi_login",
-	)
-	cfg.SetHTTPTimeout(20 * time.Second)
+	cfg.HTTPTimeout = 20 * time.Second
 
 	svc, err := oauth.NewService(cfg)
 	if err != nil {
 		log.Fatalf("create service: %v", err)
 	}
 	defer svc.Close()
+
+	// Register WeChat provider
+	wechatProvider, err := providers.CreateProvider(context.Background(), oauth.ProviderConfig{
+		Name:         "wechat",
+		Type:         "wechat",
+		ClientID:     getEnv("WECHAT_APP_ID", "your-wechat-app-id"),
+		ClientSecret: getEnv("WECHAT_APP_SECRET", "your-wechat-app-secret"),
+		Scopes:       []string{"snsapi_login"},
+	})
+	if err != nil {
+		log.Fatalf("create WeChat provider: %v", err)
+	}
+	if err := svc.RegisterProvider(wechatProvider); err != nil {
+		log.Fatalf("register WeChat provider: %v", err)
+	}
 
 	http.HandleFunc("/", func(w http.ResponseWriter, r *http.Request) {
 		tmpl := `<!DOCTYPE html>

@@ -1,27 +1,42 @@
 package main
 
 import (
+	"context"
 	"encoding/json"
 	"log"
 	"net/http"
 	"os"
 
 	"github.com/simp-lee/oauth"
+	"github.com/simp-lee/oauth/providers"
 )
 
 // Basic example: Google OAuth2/OIDC login with in-memory store and no encryption.
 func main() {
 	// BaseURL must be the public base URL of your app
 	cfg := oauth.DefaultConfig("http://localhost:8080")
-	cfg.AddProvider("google",
-		getEnv("GOOGLE_CLIENT_ID", "your-google-client-id"),
-		getEnv("GOOGLE_CLIENT_SECRET", "your-google-client-secret"),
-		"openid", "profile", "email",
-	)
 
 	svc, err := oauth.NewService(cfg)
 	if err != nil {
 		log.Fatalf("failed to create service: %v", err)
+	}
+	defer svc.Close()
+
+	// Create and register Google provider
+	googleProvider, err := providers.CreateProvider(context.Background(), oauth.ProviderConfig{
+		Name:         "google",
+		Type:         "google",
+		ClientID:     getEnv("GOOGLE_CLIENT_ID", "your-google-client-id"),
+		ClientSecret: getEnv("GOOGLE_CLIENT_SECRET", "your-google-client-secret"),
+		RedirectURL:  "http://localhost:8080/auth/callback",
+		Scopes:       []string{"openid", "profile", "email"},
+	})
+	if err != nil {
+		log.Fatalf("failed to create google provider: %v", err)
+	}
+
+	if err := svc.RegisterProvider(googleProvider); err != nil {
+		log.Fatalf("failed to register google provider: %v", err)
 	}
 	defer svc.Close()
 

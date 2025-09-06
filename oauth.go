@@ -13,14 +13,12 @@ import (
 	"io"
 	"net/http"
 	"net/url"
-	"path"
 	"strings"
 	"sync"
 	"time"
 
 	"github.com/simp-lee/oauth/sessionstore"
 	"golang.org/x/oauth2"
-	"golang.org/x/sync/errgroup"
 )
 
 const (
@@ -52,17 +50,95 @@ type Service struct {
 
 // Config holds OAuth service configuration.
 type Config struct {
-	BaseURL          string                    `json:"base_url"`
-	CallbackPath     string                    `json:"callback_path"`
-	Providers        map[string]ProviderConfig `json:"providers"`
-	StateTimeout     time.Duration             `json:"state_timeout"`
-	HTTPTimeout      time.Duration             `json:"http_timeout"`
-	HTTPClient       *http.Client              `json:"-"`                           // Custom HTTP client, takes precedence over HTTPTimeout
-	EncryptionKey    string                    `json:"encryption_key,omitempty"`    // Key for token encryption
-	EnableEncryption bool                      `json:"enable_encryption,omitempty"` // Whether to encrypt tokens
-	ErrorHandler     func(error)               `json:"-"`                           // Optional error callback for non-fatal errors
-	InitContext      context.Context           `json:"-"`                           // Context for provider initialization (OIDC discovery etc.)
-	EnablePKCE       bool                      `json:"enable_pkce,omitempty"`       // Whether to use PKCE for enhanced security
+	BaseURL        string        `json:"base_url"`
+	CallbackPath   string        `json:"callback_path"`
+	StateTimeout   time.Duration `json:"state_timeout"`
+	HTTPTimeout    time.Duration `json:"http_timeout"`
+	HTTPClient     *http.Client  `json:"-"`                         // Custom HTTP client, takes precedence over HTTPTimeout
+	EncryptionKey  string        `json:"encryption_key,omitempty"`  // Key for token encryption (presence implies enabled)
+	ErrorHandler   func(error)   `json:"-"`                         // Optional error callback for non-fatal errors
+	PKCEEnabled    bool          `json:"pkce_enabled,omitempty"`    // Whether to use PKCE for enhanced security
+	RequestOffline bool          `json:"request_offline,omitempty"` // Whether to request offline access by default
+}
+
+// Validate validates the OAuth configuration and sets defaults where appropriate.
+func (c *Config) Validate() error {
+	if c == nil {
+		return NewConfigError("config", "cannot be nil")
+	}
+
+	// BaseURL can be empty for development/testing scenarios
+	// buildCallbackURL will handle localhost fallback
+	if c.BaseURL != "" {
+		// Validate BaseURL format if provided
+		parsedURL, err := url.Parse(c.BaseURL)
+		if err != nil {
+			return NewConfigError("base_url", fmt.Sprintf("invalid URL format: %v", err))
+		}
+
+		// Check that parsed URL has a scheme and host
+		if parsedURL.Scheme == "" || parsedURL.Host == "" {
+			return NewConfigError("base_url", "must be a valid absolute URL with scheme and host")
+		}
+	}
+
+	if c.CallbackPath == "" {
+		c.CallbackPath = DefaultCallbackPath
+	}
+
+	// Validate CallbackPath format
+	if !strings.HasPrefix(c.CallbackPath, "/") {
+		return NewConfigError("callback_path", "must start with '/'")
+	}
+
+	// Check for path traversal patterns
+	if strings.Contains(c.CallbackPath, "..") {
+		return NewConfigError("callback_path", "cannot contain '..' for security reasons")
+	}
+
+	// Ensure it's a clean path
+	if cleanPath := strings.TrimSpace(c.CallbackPath); cleanPath != c.CallbackPath {
+		return NewConfigError("callback_path", "cannot contain leading or trailing whitespace")
+	}
+
+	// Validate encryption configuration
+	encryptionEnabled := c.EncryptionKey != ""
+	if !encryptionEnabled {
+		// No encryption key provided, encryption is disabled
+	} else {
+		keyLen := len(c.EncryptionKey)
+		if keyLen < 16 {
+			return NewConfigError("encryption_key", "must be at least 16 characters long for security")
+		}
+		if keyLen < 32 {
+			// Log a warning but don't fail - we'll hash it to 32 bytes
+			// Consider adding a logger interface to the service in the future
+		}
+	}
+
+	// Set default timeout if not specified
+	if c.StateTimeout == 0 {
+		c.StateTimeout = DefaultStateTimeout
+	}
+
+	// Set default HTTP timeout if not specified and no custom client provided
+	if c.HTTPTimeout == 0 && c.HTTPClient == nil {
+		c.HTTPTimeout = DefaultHTTPTimeout
+	}
+
+	return nil
+}
+
+// DefaultConfig returns a default OAuth configuration suitable for development.
+// BaseURL must be set according to your application's actual URL.
+func DefaultConfig(baseURL string) *Config {
+	return &Config{
+		BaseURL:      baseURL,
+		CallbackPath: DefaultCallbackPath,
+		StateTimeout: DefaultStateTimeout,
+		HTTPTimeout:  DefaultHTTPTimeout,
+		// EncryptionKey empty means no encryption
+	}
 }
 
 // NewService creates a new OAuth service.
@@ -75,7 +151,7 @@ type Config struct {
 //	service, err := oauth.NewService(config, storage)  // Uses custom storage
 func NewService(config *Config, storage ...sessionstore.Store) (*Service, error) {
 	// Validate configuration
-	if err := ValidateConfig(config); err != nil {
+	if err := config.Validate(); err != nil {
 		return nil, fmt.Errorf("invalid OAuth config: %w", err)
 	}
 
@@ -105,7 +181,7 @@ func NewService(config *Config, storage ...sessionstore.Store) (*Service, error)
 
 	// Initialize token encryption
 	var tokenEncryption TokenEncryption
-	if config.EnableEncryption && config.EncryptionKey != "" {
+	if config.EncryptionKey != "" {
 		tokenEncryption = NewAESTokenEncryptionFromString(config.EncryptionKey)
 	} else {
 		tokenEncryption = NewNoOpTokenEncryption()
@@ -119,9 +195,6 @@ func NewService(config *Config, storage ...sessionstore.Store) (*Service, error)
 		tokenEncryption: tokenEncryption,
 		errorHandler:    config.ErrorHandler,
 	}
-
-	// Auto-register built-in providers if configured
-	service.autoRegisterBuiltinProviders()
 
 	return service, nil
 }
@@ -172,7 +245,7 @@ func (s *Service) BeginAuth(ctx context.Context, providerName string) (string, e
 	}
 
 	// Generate secure state token
-	state, err := s.generateState()
+	state, err := s.generateRandomToken()
 	if err != nil {
 		return "", fmt.Errorf("failed to generate state: %w", err)
 	}
@@ -185,13 +258,18 @@ func (s *Service) BeginAuth(ctx context.Context, providerName string) (string, e
 
 	// Get OAuth2 config and prepare auth URL options
 	oauth2Config := provider.OAuth2Config()
-	authOptions := []oauth2.AuthCodeOption{oauth2.AccessTypeOffline}
+	var authOptions []oauth2.AuthCodeOption
+
+	// Only request offline access if explicitly configured
+	if s.config.RequestOffline {
+		authOptions = append(authOptions, oauth2.AccessTypeOffline)
+	}
 
 	// Generate and store nonce for OIDC providers
 	var nonce string
 	if provider.OIDCProvider() != nil {
 		var err error
-		nonce, err = s.generateNonce()
+		nonce, err = s.generateRandomToken()
 		if err != nil {
 			return "", fmt.Errorf("failed to generate nonce: %w", err)
 		}
@@ -207,7 +285,7 @@ func (s *Service) BeginAuth(ctx context.Context, providerName string) (string, e
 	}
 
 	// Generate PKCE parameters if enabled
-	if s.config.EnablePKCE {
+	if s.config.PKCEEnabled {
 		codeVerifier, codeChallenge, err := s.generatePKCE()
 		if err != nil {
 			return "", fmt.Errorf("failed to generate PKCE parameters: %w", err)
@@ -291,7 +369,7 @@ func (s *Service) CompleteAuth(ctx context.Context, params url.Values) (*User, e
 	var exchangeOptions []oauth2.AuthCodeOption
 
 	// Handle PKCE if enabled
-	if s.config.EnablePKCE {
+	if s.config.PKCEEnabled {
 		pkceKey := PKCEKeyPrefix + state
 		codeVerifier, exists, err := s.tempStorage.Get(pkceKey)
 		if err != nil {
@@ -303,10 +381,17 @@ func (s *Service) CompleteAuth(ctx context.Context, params url.Values) (*User, e
 			if err := s.tempStorage.Delete(pkceKey); err != nil {
 				s.handleErrorWithContext(err, "cleanup-pkce", providerName)
 			}
+		} else {
+			// PKCE is enabled but code verifier is missing - this could indicate issues
+			s.handleErrorWithContext(
+				fmt.Errorf("PKCE is enabled but code verifier not found for state %s", state),
+				"pkce-verification",
+				providerName,
+			)
 		}
-		// If PKCE is enabled but no code verifier found, continue anyway
-		// as some providers might not require PKCE
-	} // Exchange code for token
+	}
+
+	// Exchange code for token
 	ctx = s.withHTTPClient(ctx)
 	oauth2Config := provider.OAuth2Config()
 	token, err := oauth2Config.Exchange(ctx, code, exchangeOptions...)
@@ -326,7 +411,19 @@ func (s *Service) CompleteAuth(ctx context.Context, params url.Values) (*User, e
 		expectedNonce, exists, err := s.tempStorage.Get(nonceKey)
 		if err != nil {
 			s.handleErrorWithContext(err, "retrieve-nonce", providerName)
-		} else if exists {
+			// For OIDC, storage errors during nonce validation are critical
+			return nil, fmt.Errorf("failed to retrieve nonce for validation: %w", err)
+		} else if !exists {
+			// For OIDC, missing nonce is a security issue
+			return nil, fmt.Errorf("nonce not found for OIDC validation - possible replay attack")
+		} else {
+			// Ensure nonce cleanup even if validation fails
+			defer func() {
+				if err := s.tempStorage.Delete(nonceKey); err != nil {
+					s.handleErrorWithContext(err, "cleanup-nonce", providerName)
+				}
+			}()
+
 			// Use ValidateIDToken which already does proper verification
 			idToken, err := provider.ValidateIDToken(ctx, user.IDToken)
 			if err != nil {
@@ -343,11 +440,6 @@ func (s *Service) CompleteAuth(ctx context.Context, params url.Values) (*User, e
 
 			if claims.Nonce != expectedNonce {
 				return nil, fmt.Errorf("nonce validation failed: expected %s, got %s", expectedNonce, claims.Nonce)
-			}
-
-			// Clean up nonce
-			if err := s.tempStorage.Delete(nonceKey); err != nil {
-				s.handleErrorWithContext(err, "cleanup-nonce", providerName)
 			}
 		}
 	}
@@ -377,7 +469,7 @@ func (s *Service) RegisterProvider(provider Provider) error {
 		return fmt.Errorf("%w: %s", ErrDuplicateProviderName, name)
 	}
 
-	// Set callback URL in oauth2 config
+	// Set callback URL if not already configured
 	oauth2Config := provider.OAuth2Config()
 	if oauth2Config.RedirectURL == "" {
 		oauth2Config.RedirectURL = s.buildCallbackURL(name)
@@ -407,6 +499,35 @@ func (s *Service) ListProviders() []string {
 	return names
 }
 
+// GetTokenSource returns the appropriate TokenSource for a provider.
+// All providers now implement TokenSource, so this method is simplified.
+func (s *Service) GetTokenSource(ctx context.Context, providerName string, token *oauth2.Token) (oauth2.TokenSource, error) {
+	provider, exists := s.GetProvider(providerName)
+	if !exists {
+		return nil, ErrProviderNotFound
+	}
+
+	return provider.TokenSource(ctx, token), nil
+}
+
+// SetTokenEncryption updates the token encryption strategy at runtime.
+// This allows changing encryption settings after service initialization.
+func (s *Service) SetTokenEncryption(encryption TokenEncryption) error {
+	if err := s.checkClosed(); err != nil {
+		return err
+	}
+
+	s.mu.Lock()
+	defer s.mu.Unlock()
+
+	if encryption == nil {
+		encryption = NewNoOpTokenEncryption()
+	}
+
+	s.tokenEncryption = encryption
+	return nil
+}
+
 // Close closes the service and cleans up resources.
 // It attempts to close all closeable resources and aggregates any errors using errors.Join.
 func (s *Service) Close() error {
@@ -416,6 +537,9 @@ func (s *Service) Close() error {
 	if s.closed {
 		return nil // Already closed
 	}
+
+	// Mark as closed immediately to prevent new operations
+	s.closed = true
 
 	var errs []error
 
@@ -440,30 +564,23 @@ func (s *Service) Close() error {
 	s.tempStorage = nil
 	s.httpClient = nil
 
-	// Mark as closed
-	s.closed = true
-
 	// Return aggregated errors using errors.Join for better error handling
 	return errors.Join(errs...)
 }
 
 // IsEncryptionEnabled returns whether token encryption is enabled.
 func (s *Service) IsEncryptionEnabled() bool {
-	return s.config.EnableEncryption
+	return s.config.EncryptionKey != ""
 }
 
-// generateState generates a secure random state string.
-func (s *Service) generateState() (string, error) {
-	b := make([]byte, 32)
-	_, err := rand.Read(b)
-	if err != nil {
-		return "", err
-	}
-	return base64.RawURLEncoding.EncodeToString(b), nil
+// GetTokenEncryption returns the token encryption instance for manual encryption/decryption.
+func (s *Service) GetTokenEncryption() TokenEncryption {
+	return s.tokenEncryption
 }
 
-// generateNonce generates a secure random nonce string for OIDC.
-func (s *Service) generateNonce() (string, error) {
+// generateRandomToken generates a secure random token string for OAuth purposes.
+// Used for state, nonce, and other security tokens.
+func (s *Service) generateRandomToken() (string, error) {
 	b := make([]byte, 32)
 	_, err := rand.Read(b)
 	if err != nil {
@@ -474,13 +591,25 @@ func (s *Service) generateNonce() (string, error) {
 
 // generatePKCE generates PKCE code verifier and challenge
 func (s *Service) generatePKCE() (codeVerifier, codeChallenge string, err error) {
-	// Generate 43-byte random code verifier (resulting in 58 characters after base64url encoding)
-	// This is within the RFC 7636 recommended range of 43-128 characters
+	// Generate random bytes for code verifier
+	// RFC 7636 requires 43-128 characters after URL-safe base64 encoding
+	// Using 32 bytes results in 43 characters, 96 bytes results in 128 characters
+	const minBytes = 32 // produces 43 chars
+	const maxBytes = 96 // produces 128 chars
+
+	// Use 43 bytes to get ~57 characters, well within the range
 	b := make([]byte, 43)
 	if _, err := rand.Read(b); err != nil {
 		return "", "", fmt.Errorf("failed to generate PKCE code verifier: %w", err)
 	}
+
 	codeVerifier = base64.RawURLEncoding.EncodeToString(b)
+
+	// The resulting length should always be valid due to our byte selection,
+	// but keep a sanity check for safety
+	if len(codeVerifier) < 43 || len(codeVerifier) > 128 {
+		return "", "", fmt.Errorf("PKCE code verifier length %d is outside RFC 7636 range [43-128]", len(codeVerifier))
+	}
 
 	// Generate SHA256 hash of code verifier for code challenge
 	hash := sha256.Sum256([]byte(codeVerifier))
@@ -509,69 +638,10 @@ func (s *Service) buildCallbackURL(providerName string) string {
 		callbackPath = "/" + callbackPath
 	}
 
-	// Replace '/' with '_' in provider name to avoid path confusion
+	// Replace '/' with '_' in provider name to avoid path confusion, then escape
 	cleanProvider := strings.ReplaceAll(providerName, "/", "_")
-	cleanProvider = url.PathEscape(cleanProvider)
+	escapedProvider := url.PathEscape(cleanProvider)
 
-	// Use path.Join for safer path construction
-	fullPath := path.Join(callbackPath, cleanProvider)
-	if !strings.HasPrefix(fullPath, "/") {
-		fullPath = "/" + fullPath
-	}
-
-	return baseURL + fullPath
-}
-
-// autoRegisterBuiltinProviders automatically registers providers based on configuration.
-// Uses limited concurrency for OIDC discovery to avoid overwhelming external services.
-func (s *Service) autoRegisterBuiltinProviders() {
-	// Use configured context or background with timeout for initialization
-	ctx := s.config.InitContext
-	if ctx == nil {
-		// Use background context with timeout to prevent indefinite blocking during OIDC discovery
-		var cancel context.CancelFunc
-		ctx, cancel = context.WithTimeout(context.Background(), 30*time.Second)
-		defer cancel()
-	}
-
-	// For better performance with multiple OIDC providers, use limited concurrency
-	g, ctx := errgroup.WithContext(ctx)
-	g.SetLimit(3) // Limit concurrent OIDC discovery requests
-
-	for name, config := range s.config.Providers {
-		// Capture loop variables
-		name, config := name, config
-
-		g.Go(func() error {
-			// Set the instance name if not already set
-			providerConfig := config
-			if providerConfig.Name == "" {
-				providerConfig.Name = name
-			}
-
-			// Only set provider type if it's not already specified
-			// This allows for custom instance names while preserving actual provider types
-			if providerConfig.Type == "" {
-				providerConfig.Type = name
-			}
-
-			// Set redirect URL if not set
-			if providerConfig.RedirectURL == "" {
-				providerConfig.RedirectURL = s.buildCallbackURL(name)
-			}
-
-			// Try to create and register the provider
-			if provider, err := CreateProvider(ctx, providerConfig); err != nil {
-				// Use error handler for non-fatal provider registration failures
-				s.handleErrorWithContext(err, "auto-register", name)
-			} else if err := s.RegisterProvider(provider); err != nil {
-				s.handleErrorWithContext(err, "auto-register", name)
-			}
-			return nil // Don't fail the entire group on individual provider errors
-		})
-	}
-
-	// Wait for all providers to complete registration
-	// Errors are handled individually via handleErrorWithContext
-	_ = g.Wait()
+	// Build the full URL explicitly to avoid path.Join complications with escaped characters
+	return fmt.Sprintf("%s%s/%s", baseURL, callbackPath, escapedProvider)
 }

@@ -135,8 +135,8 @@ func TestMemoryStoreSize(t *testing.T) {
 	store := NewMemory()
 	defer store.Close()
 
-	if store.Size() != 0 {
-		t.Errorf("Initial size = %d, want 0", store.Size())
+	if store.size() != 0 {
+		t.Errorf("Initial size = %d, want 0", store.size())
 	}
 
 	// Add items
@@ -147,8 +147,8 @@ func TestMemoryStoreSize(t *testing.T) {
 		}
 	}
 
-	if store.Size() != 5 {
-		t.Errorf("Size after adding 5 items = %d, want 5", store.Size())
+	if store.size() != 5 {
+		t.Errorf("Size after adding 5 items = %d, want 5", store.size())
 	}
 
 	// Delete items
@@ -159,8 +159,8 @@ func TestMemoryStoreSize(t *testing.T) {
 		}
 	}
 
-	if store.Size() != 2 {
-		t.Errorf("Size after deleting 3 items = %d, want 2", store.Size())
+	if store.size() != 2 {
+		t.Errorf("Size after deleting 3 items = %d, want 2", store.size())
 	}
 }
 
@@ -176,8 +176,8 @@ func TestMemoryStoreCleanup(t *testing.T) {
 		}
 	}
 
-	if store.Size() != 5 {
-		t.Errorf("Size before cleanup = %d, want 5", store.Size())
+	if store.size() != 5 {
+		t.Errorf("Size before cleanup = %d, want 5", store.size())
 	}
 
 	// Wait for expiration
@@ -187,8 +187,8 @@ func TestMemoryStoreCleanup(t *testing.T) {
 	store.removeExpired()
 
 	// Size should be 0 after cleanup
-	if store.Size() != 0 {
-		t.Errorf("Size after cleanup = %d, want 0", store.Size())
+	if store.size() != 0 {
+		t.Errorf("Size after cleanup = %d, want 0", store.size())
 	}
 }
 

@@ -10,19 +10,14 @@ import (
 
 	"github.com/redis/go-redis/v9"
 	"github.com/simp-lee/oauth"
-	_ "github.com/simp-lee/oauth/providers/wechat"
+	"github.com/simp-lee/oauth/providers"
 	"github.com/simp-lee/oauth/sessionstore"
 )
 
 // Example: Use Redis session store (recommended for multi-instance deployments).
 func main() {
 	cfg := oauth.DefaultConfig("http://localhost:8081")
-	cfg.AddProvider("wechat",
-		os.Getenv("WECHAT_APP_ID"),
-		os.Getenv("WECHAT_APP_SECRET"),
-		"snsapi_login",
-	)
-	cfg.SetHTTPTimeout(20 * time.Second)
+	cfg.HTTPTimeout = 20 * time.Second
 
 	// Create Redis client and store
 	rdb := redis.NewClient(&redis.Options{
@@ -40,6 +35,21 @@ func main() {
 		log.Fatalf("create service: %v", err)
 	}
 	defer svc.Close()
+
+	// Register WeChat provider
+	wechatProvider, err := providers.CreateProvider(context.Background(), oauth.ProviderConfig{
+		Name:         "wechat",
+		Type:         "wechat",
+		ClientID:     os.Getenv("WECHAT_APP_ID"),
+		ClientSecret: os.Getenv("WECHAT_APP_SECRET"),
+		Scopes:       []string{"snsapi_login"},
+	})
+	if err != nil {
+		log.Fatalf("create WeChat provider: %v", err)
+	}
+	if err := svc.RegisterProvider(wechatProvider); err != nil {
+		log.Fatalf("register WeChat provider: %v", err)
+	}
 
 	http.HandleFunc("/login", func(w http.ResponseWriter, r *http.Request) {
 		url, err := svc.BeginAuth(r.Context(), "wechat")
