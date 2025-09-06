@@ -12,7 +12,8 @@ Clean, idiomatic OAuth 2.0 for Go. Inspired by [goth](https://github.com/markbat
 - **Secure defaults**: state validation (CSRF), strict provider registration, sane timeouts
 - **PKCE support**: Enhanced security for public clients and SPAs
 - **Smart configuration**: Auto-configured scopes and endpoints - convention over configuration
-- **Token encryption**: AES‑256‑GCM for access/refresh tokens and sensitive extras (optional)
+- **Token encryption**: AES‑256‑GCM for access/refresh tokens and sensitive extras (optional, configurable)
+- **Configurable sensitive fields**: Customize which extra fields are encrypted for your use case
 - **Pluggable storage**: in‑memory (default) and Redis; easy to add custom stores
 - **Provider registry**: built-in support for Google, GitHub, WeChat, and generic OIDC; extensible for custom providers
 - **Multiple instances**: Support multiple instances of the same provider type with clear type/name separation
@@ -244,6 +245,28 @@ type Store interface {
 
 ## Security Features
 
+### Sensitive Fields Configuration
+
+Control which token extra fields are encrypted by configuring the sensitive fields list:
+
+```go
+import "github.com/simp-lee/oauth"
+
+// Configure application-wide (affects all encryption operations)
+oauth.SetSensitiveExtraFields([]string{"openid", "unionid"}) // Only OAuth IDs
+oauth.SetSensitiveExtraFields([]string{"openid", "unionid", "session_key", "phone"}) // Extended set
+oauth.SetSensitiveExtraFields([]string{}) // Disable extra field encryption
+
+// Get current configuration
+currentFields := oauth.GetSensitiveExtraFields()
+```
+
+**Key points:**
+- **Thread-safe**: Can be called concurrently from multiple goroutines
+- **Global scope**: Affects all encryption/decryption operations across the application
+- **Default fields**: `openid`, `unionid`, `user_id`, `email`
+- **Performance**: Only configured fields are processed during encryption/decryption
+
 ### Token Encryption
 
 Protect sensitive token data with AES-256-GCM encryption:
@@ -259,6 +282,7 @@ config := &oauth.Config{
 - AccessToken
 - RefreshToken  
 - ID Token
+- Configurable extra fields (default: `openid`, `unionid`, `user_id`, `email`)
 
 **Usage:**
 ```go
@@ -270,6 +294,21 @@ encryption := svc.GetTokenEncryption()
 err = user.DecryptSensitiveFields(encryption)
 // Now user.Token contains decrypted values for API usage
 ```
+
+**Configurable sensitive fields:**
+```go
+import "github.com/simp-lee/oauth"
+
+// Configure which extra fields should be encrypted (thread-safe)
+oauth.SetSensitiveExtraFields([]string{"openid", "unionid"}) // Only OAuth IDs
+oauth.SetSensitiveExtraFields([]string{"openid", "unionid", "session_key", "phone"}) // Extended set
+oauth.SetSensitiveExtraFields([]string{}) // No extra field encryption
+
+// Get current configuration
+fields := oauth.GetSensitiveExtraFields()
+```
+
+**Default sensitive fields**: `openid`, `unionid`, `user_id`, `email`
 
 **Key rotation:**
 ```go
@@ -477,6 +516,17 @@ func NewGitHubProvider(ctx context.Context, config ProviderConfig) (*GitHubProvi
 func NewOIDCProvider(ctx context.Context, config ProviderConfig) (*OIDCProvider, error)
 ```
 
+### Sensitive Fields Configuration
+
+```go
+// Configure which token extra fields should be encrypted
+func SetSensitiveExtraFields(fields []string)
+func GetSensitiveExtraFields() []string
+
+// Default sensitive fields: ["openid", "unionid", "user_id", "email"]
+var DefaultSensitiveExtraFields []string
+```
+
 ## Error Handling
 
 The library provides comprehensive error handling with specific error types and improved error aggregation.
@@ -539,7 +589,7 @@ config := &oauth.Config{
 See `examples/` for runnable applications:
 - `basic/`: minimal GitHub/Google OAuth login with in-memory store
 - `redis-storage/`: production-ready setup with Redis session storage
-- `encryption/`: token encryption and decryption examples
+- `encryption/`: token encryption, decryption, and sensitive fields configuration examples
 - `html-ui/`: complete web UI with styled interface and user profiles
 - `improved/`: comprehensive example with all security features enabled
 
@@ -548,6 +598,13 @@ See `examples/` for runnable applications:
 ### Recommended Configuration
 
 ```go
+import "github.com/simp-lee/oauth"
+
+// Configure sensitive fields before creating service
+oauth.SetSensitiveExtraFields([]string{"openid", "unionid", "user_id", "email"}) // Default
+// oauth.SetSensitiveExtraFields([]string{"openid", "unionid"}) // Minimal for performance
+// oauth.SetSensitiveExtraFields([]string{}) // Disable extra field encryption
+
 config := &oauth.Config{
     BaseURL:       "https://yourdomain.com",
     CallbackPath:  "/auth/callback",
@@ -579,9 +636,10 @@ defer svc.Close()
 1. **State Management**: Default 10-minute timeout with secure random generation
 2. **PKCE**: Enable for enhanced security, especially for public clients
 3. **Token Encryption**: Use strong 32+ byte keys, implement key rotation
-4. **HTTP Timeouts**: Configure appropriate timeouts for OAuth operations
-5. **Error Handling**: Implement comprehensive error handling and monitoring
-6. **Service Lifecycle**: Properly close services for resource cleanup
+4. **Sensitive Fields**: Configure appropriate sensitive fields for your use case
+5. **HTTP Timeouts**: Configure appropriate timeouts for OAuth operations
+6. **Error Handling**: Implement comprehensive error handling and monitoring
+7. **Service Lifecycle**: Properly close services for resource cleanup
 
 ### Graceful Shutdown
 

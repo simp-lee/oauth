@@ -117,18 +117,19 @@ func TestUnifiedEncryptionStrategy(t *testing.T) {
 	}
 }
 
-// TestSensitiveExtraFieldsConsistency verifies that the SensitiveExtraFields
-// constant is used consistently across the codebase.
+// TestSensitiveExtraFieldsConsistency verifies that the default sensitive fields
+// are properly configured and the configuration API works correctly.
 func TestSensitiveExtraFieldsConsistency(t *testing.T) {
 	expectedFields := []string{"openid", "unionid", "user_id", "email"}
 
-	if len(SensitiveExtraFields) != len(expectedFields) {
-		t.Errorf("Expected %d sensitive fields, got %d", len(expectedFields), len(SensitiveExtraFields))
+	currentFields := GetSensitiveExtraFields()
+	if len(currentFields) != len(expectedFields) {
+		t.Errorf("Expected %d sensitive fields, got %d", len(expectedFields), len(currentFields))
 	}
 
 	for i, expected := range expectedFields {
-		if i >= len(SensitiveExtraFields) || SensitiveExtraFields[i] != expected {
-			t.Errorf("Expected field %d to be %s, got %s", i, expected, SensitiveExtraFields[i])
+		if i >= len(currentFields) || currentFields[i] != expected {
+			t.Errorf("Expected field %d to be %s, got %s", i, expected, currentFields[i])
 		}
 	}
 }

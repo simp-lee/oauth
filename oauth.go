@@ -55,11 +55,15 @@ type Service struct {
 // All encryption logic is handled by the standard User.EncryptSensitiveFields() method to ensure
 // consistency across the codebase.
 //
+// Error Handling: Uses the same ErrorHandler as the parent Service to handle non-fatal
+// encryption compatibility issues (e.g., oauth2 library structure changes).
+//
 // The encryption implementation safely handles already-encrypted tokens by checking
 // for the "enc:v1:" prefix to avoid double-encryption.
 type EncryptingTokenSource struct {
 	oauth2.TokenSource
-	encryption TokenEncryption
+	encryption   TokenEncryption
+	errorHandler func(error) // Optional error handler for non-fatal encryption issues
 }
 
 // Token returns a token, encrypting sensitive fields after refresh if necessary
@@ -73,7 +77,7 @@ func (ets *EncryptingTokenSource) Token() (*oauth2.Token, error) {
 	tempUser := &User{Token: token}
 
 	// Use the standard encryption method to ensure consistency
-	if err := tempUser.EncryptSensitiveFields(ets.encryption); err != nil {
+	if err := tempUser.encryptSensitiveFields(ets.encryption, ets.errorHandler); err != nil {
 		return nil, fmt.Errorf("failed to encrypt token fields: %w", err)
 	}
 
@@ -88,7 +92,7 @@ type Config struct {
 	HTTPTimeout    time.Duration `json:"http_timeout"`
 	HTTPClient     *http.Client  `json:"-"`                         // Custom HTTP client, takes precedence over HTTPTimeout
 	EncryptionKey  string        `json:"encryption_key,omitempty"`  // Key for token encryption (if provided, encryption is enabled)
-	ErrorHandler   func(error)   `json:"-"`                         // Optional error callback for non-fatal errors
+	ErrorHandler   func(error)   `json:"-"`                         // Optional error callback for non-fatal errors (OAuth operations and encryption compatibility issues)
 	EnablePKCE     bool          `json:"enable_pkce,omitempty"`     // Whether to use PKCE for enhanced security
 	RequestOffline bool          `json:"request_offline,omitempty"` // Whether to request offline access by default
 }
@@ -476,7 +480,7 @@ func (s *Service) CompleteAuth(ctx context.Context, params url.Values) (*User, e
 	user.Provider = providerName
 
 	// Encrypt sensitive fields if enabled
-	if err := user.EncryptSensitiveFields(s.tokenEncryption); err != nil {
+	if err := user.encryptSensitiveFields(s.tokenEncryption, s.errorHandler); err != nil {
 		return nil, fmt.Errorf("failed to encrypt user data: %w", err)
 	}
 
@@ -558,8 +562,9 @@ func (s *Service) GetTokenSource(ctx context.Context, providerName string, token
 	// Automatically wrap with EncryptingTokenSource if encryption is enabled
 	if s.IsEncryptionEnabled() {
 		return &EncryptingTokenSource{
-			TokenSource: tokenSource,
-			encryption:  s.tokenEncryption,
+			TokenSource:  tokenSource,
+			encryption:   s.tokenEncryption,
+			errorHandler: s.errorHandler,
 		}, nil
 	}
 
