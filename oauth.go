@@ -540,13 +540,16 @@ func (s *Service) ListProviders() []string {
 // GetTokenSource returns the appropriate TokenSource for a provider.
 //
 // Encryption behavior:
-//   - If encryption is enabled, returns an EncryptingTokenSource that automatically
-//     encrypts tokens after refresh operations using the same unified logic as
-//     User.EncryptSensitiveFields()
+//   - If encryption is enabled, automatically decrypts the input token before passing it
+//     to the provider's TokenSource, since tokens from CompleteAuth() are encrypted
+//   - Returns an EncryptingTokenSource that automatically encrypts tokens after refresh
+//     operations using the same unified logic as User.EncryptSensitiveFields()
 //   - This ensures consistent encryption behavior across all token operations:
 //     CompleteAuth() → User with encrypted tokens and extra fields
-//     GetTokenSource() → EncryptingTokenSource for consistent refresh-time encryption
-//   - The encryption implementation safely handles already-encrypted tokens to avoid double-encryption
+//     GetTokenSource() → Handles encrypted input tokens and returns EncryptingTokenSource
+//     for consistent refresh-time encryption
+//   - The decryption/encryption implementation safely handles already-decrypted/encrypted
+//     tokens to avoid double-processing
 func (s *Service) GetTokenSource(ctx context.Context, providerName string, token *oauth2.Token) (oauth2.TokenSource, error) {
 	if err := s.checkClosed(); err != nil {
 		return nil, err
@@ -557,7 +560,23 @@ func (s *Service) GetTokenSource(ctx context.Context, providerName string, token
 		return nil, ErrProviderNotFound
 	}
 
-	tokenSource := provider.TokenSource(ctx, token)
+	// If encryption is enabled, we need to decrypt the token before passing it to the provider
+	// because the token might come from CompleteAuth() which returns encrypted tokens
+	var tokenForProvider *oauth2.Token = token
+	if s.IsEncryptionEnabled() && token != nil {
+		// Create a temporary User object to leverage the unified decryption logic
+		tempUser := &User{Token: token}
+		if err := tempUser.decryptSensitiveFields(s.tokenEncryption, s.errorHandler); err != nil {
+			// If decryption fails, it might be because the token is already decrypted
+			// In this case, we'll use the original token and let the encryption wrapper handle it
+			s.handleErrorWithContext(fmt.Errorf("token decryption failed, using original token: %w", err), "token-decryption", providerName)
+			tokenForProvider = token
+		} else {
+			tokenForProvider = tempUser.Token
+		}
+	}
+
+	tokenSource := provider.TokenSource(ctx, tokenForProvider)
 
 	// Automatically wrap with EncryptingTokenSource if encryption is enabled
 	if s.IsEncryptionEnabled() {
