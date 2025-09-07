@@ -48,9 +48,9 @@ import (
 //   - AppID: Open Platform Website App AppID (开放平台网站应用AppID)
 //   - Requires approved website application on open.weixin.qq.com
 //
-// Use the appropriate constructor:
-// - NewWeChatH5Provider() for official account web authorization
-// - NewWeChatWebProvider() for open platform website authorization
+// Use the appropriate factory call:
+// - CreateProvider(..., Type: "wechat-h5") for official account web authorization
+// - CreateProvider(..., Type: "wechat-web") for open platform website authorization
 //
 // Reference:
 // - H5: https://developers.weixin.qq.com/doc/oplatform/developers/dev/auth/h5.html
@@ -61,13 +61,13 @@ type WeChatProvider struct {
 	authType string // "h5" for service account, "web" for open platform
 }
 
-// NewWeChatH5Provider creates a WeChat provider for Official Account Web Authorization
+// newWeChatH5Provider creates a WeChat provider for Official Account Web Authorization
 // Use this for webpages opened within WeChat built-in browser
 // Requires a verified WeChat Official Account (已认证的微信服务号)
 //
 // Minimal usage - only ClientID and ClientSecret required:
 //
-//	provider, err := NewWeChatH5Provider(ctx, oauth.ProviderConfig{
+//	provider, err := newWeChatH5Provider(ctx, oauth.ProviderConfig{
 //	    ClientID:     "your-official-account-appid",
 //	    ClientSecret: "your-official-account-secret",
 //	    RedirectURL:  "https://yoursite.com/callback",
@@ -77,7 +77,7 @@ type WeChatProvider struct {
 //
 //	config.Scopes = []string{"snsapi_base"}  // silent auth, openid only
 //	config.Scopes = []string{"snsapi_userinfo"}  // user confirm, full profile (default)
-func NewWeChatH5Provider(_ context.Context, config oauth.ProviderConfig) (*WeChatProvider, error) {
+func newWeChatH5Provider(_ context.Context, config oauth.ProviderConfig) (*WeChatProvider, error) {
 	// Override URLs for H5 authorization
 	config.AuthURL = "https://open.weixin.qq.com/connect/oauth2/authorize"
 	config.TokenURL = "https://api.weixin.qq.com/sns/oauth2/access_token"
@@ -91,20 +91,20 @@ func NewWeChatH5Provider(_ context.Context, config oauth.ProviderConfig) (*WeCha
 	return provider, err
 }
 
-// NewWeChatWebProvider creates a WeChat provider for Open Platform Website Authorization
+// newWeChatWebProvider creates a WeChat provider for Open Platform Website Authorization
 // Use this for PC websites with QR code scan login
 // Requires an approved Website Application on WeChat Open Platform (微信开放平台已审核通过的网站应用)
 //
 // Minimal usage - only ClientID and ClientSecret required:
 //
-//	provider, err := NewWeChatWebProvider(ctx, oauth.ProviderConfig{
+//	provider, err := newWeChatWebProvider(ctx, oauth.ProviderConfig{
 //	    ClientID:     "your-open-platform-website-appid",
 //	    ClientSecret: "your-open-platform-website-secret",
 //	    RedirectURL:  "https://yoursite.com/callback",
 //	})
 //
 // Note: Web authorization only supports "snsapi_login" scope (auto-set as default)
-func NewWeChatWebProvider(_ context.Context, config oauth.ProviderConfig) (*WeChatProvider, error) {
+func newWeChatWebProvider(_ context.Context, config oauth.ProviderConfig) (*WeChatProvider, error) {
 	// Override URLs for Web authorization
 	config.AuthURL = "https://open.weixin.qq.com/connect/qrconnect"
 	config.TokenURL = "https://api.weixin.qq.com/sns/oauth2/access_token"

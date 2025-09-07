@@ -17,8 +17,8 @@ type GoogleProvider struct {
 	*oauth.BaseProvider
 }
 
-// NewGoogleProvider creates a new Google provider
-func NewGoogleProvider(ctx context.Context, config oauth.ProviderConfig) (*GoogleProvider, error) {
+// newGoogleProvider creates a new Google provider
+func newGoogleProvider(ctx context.Context, config oauth.ProviderConfig) (*GoogleProvider, error) {
 	// Google OAuth2 config
 	oauth2Config := &oauth2.Config{
 		ClientID:     config.ClientID,

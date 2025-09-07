@@ -28,7 +28,7 @@ func TestRedirectURLHandling(t *testing.T) {
 
 	// Test case 1: No RedirectURL provided - should use automatic construction
 	t.Run("Auto-generated RedirectURL", func(t *testing.T) {
-		provider, err := NewGitHubProvider(ctx, oauth.ProviderConfig{
+		provider, err := newGitHubProvider(ctx, oauth.ProviderConfig{
 			Name:     "github-auto",
 			ClientID: "test-client-id",
 			// No RedirectURL specified
@@ -58,7 +58,7 @@ func TestRedirectURLHandling(t *testing.T) {
 	// Test case 2: Custom RedirectURL provided - should be preserved
 	t.Run("Custom RedirectURL preserved", func(t *testing.T) {
 		customRedirectURL := "https://example.com/custom/callback"
-		provider, err := NewGitHubProvider(ctx, oauth.ProviderConfig{
+		provider, err := newGitHubProvider(ctx, oauth.ProviderConfig{
 			Name:        "github-custom",
 			ClientID:    "test-client-id",
 			RedirectURL: customRedirectURL,
@@ -89,7 +89,7 @@ func TestRedirectURLHandling(t *testing.T) {
 		// This demonstrates a potentially confusing scenario where user provides
 		// a RedirectURL that doesn't follow the service's URL pattern
 		nonStandardRedirectURL := "https://different-domain.com/oauth/redirect"
-		provider, err := NewGitHubProvider(ctx, oauth.ProviderConfig{
+		provider, err := newGitHubProvider(ctx, oauth.ProviderConfig{
 			Name:        "github-nonstandard",
 			ClientID:    "test-client-id",
 			RedirectURL: nonStandardRedirectURL,
@@ -140,7 +140,7 @@ func TestRedirectURLBestPractices(t *testing.T) {
 
 	t.Run("Best Practice: Let service auto-generate RedirectURL", func(t *testing.T) {
 		// RECOMMENDED: Don't specify RedirectURL, let the service handle it
-		provider, err := NewGitHubProvider(ctx, oauth.ProviderConfig{
+		provider, err := newGitHubProvider(ctx, oauth.ProviderConfig{
 			Name:     "github-best-practice",
 			ClientID: "test-client-id",
 			// RedirectURL omitted - let service auto-generate
@@ -171,7 +171,7 @@ func TestRedirectURLBestPractices(t *testing.T) {
 	t.Run("When to use custom RedirectURL", func(t *testing.T) {
 		// ACCEPTABLE: When you need a different pattern for specific reasons
 		customURL := "https://api.example.com/oauth/callback/github-special"
-		provider, err := NewGitHubProvider(ctx, oauth.ProviderConfig{
+		provider, err := newGitHubProvider(ctx, oauth.ProviderConfig{
 			Name:        "github-custom-case",
 			ClientID:    "test-client-id",
 			RedirectURL: customURL,
@@ -226,7 +226,7 @@ func TestRedirectURLWarningSystem(t *testing.T) {
 
 		// Register provider with non-standard RedirectURL
 		nonStandardURL := "https://different-domain.com/oauth/callback"
-		provider, err := NewGitHubProvider(ctx, oauth.ProviderConfig{
+		provider, err := newGitHubProvider(ctx, oauth.ProviderConfig{
 			Name:        "github-nonstandard",
 			ClientID:    "test-client-id",
 			RedirectURL: nonStandardURL,
@@ -283,7 +283,7 @@ func TestRedirectURLWarningSystem(t *testing.T) {
 		defer svc.Close()
 
 		// Register provider without RedirectURL (auto-generated)
-		provider, err := NewGitHubProvider(ctx, oauth.ProviderConfig{
+		provider, err := newGitHubProvider(ctx, oauth.ProviderConfig{
 			Name:     "github-auto",
 			ClientID: "test-client-id",
 			// No RedirectURL - will be auto-generated

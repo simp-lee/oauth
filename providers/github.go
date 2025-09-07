@@ -18,9 +18,9 @@ type GitHubProvider struct {
 	*oauth.BaseProvider
 }
 
-// NewGitHubProvider creates a new GitHub provider
+// newGitHubProvider creates a new GitHub provider
 // Note: ctx parameter is currently unused but maintained for API consistency
-func NewGitHubProvider(_ context.Context, config oauth.ProviderConfig) (*GitHubProvider, error) {
+func newGitHubProvider(_ context.Context, config oauth.ProviderConfig) (*GitHubProvider, error) {
 	oauth2Config := &oauth2.Config{
 		ClientID:     config.ClientID,
 		ClientSecret: config.ClientSecret,

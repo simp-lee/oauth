@@ -21,7 +21,7 @@ func TestErrorMessageConsistency(t *testing.T) {
 			name: "OIDC provider error consistency",
 			providerFunc: func() error {
 				// This should fail because IssuerURL is empty
-				_, err := NewOIDCProvider(ctx, oauth.ProviderConfig{
+				_, err := newOIDCProvider(ctx, oauth.ProviderConfig{
 					Name:     "test-oidc",
 					ClientID: "test-id",
 				})
@@ -33,7 +33,7 @@ func TestErrorMessageConsistency(t *testing.T) {
 			name: "OIDC provider discovery error consistency",
 			providerFunc: func() error {
 				// This should fail because of invalid issuer URL
-				_, err := NewOIDCProvider(ctx, oauth.ProviderConfig{
+				_, err := newOIDCProvider(ctx, oauth.ProviderConfig{
 					Name:      "test-oidc",
 					ClientID:  "test-id",
 					IssuerURL: "invalid-url",
@@ -48,7 +48,7 @@ func TestErrorMessageConsistency(t *testing.T) {
 				// This should fail due to network issues (invalid context)
 				canceledCtx, cancel := context.WithCancel(ctx)
 				cancel() // Cancel immediately
-				_, err := NewGoogleProvider(canceledCtx, oauth.ProviderConfig{
+				_, err := newGoogleProvider(canceledCtx, oauth.ProviderConfig{
 					Name:     "test-google",
 					ClientID: "test-id",
 				})
@@ -134,9 +134,5 @@ func isValidErrorFormat(msg string) bool {
 
 	// Check if description is not empty
 	description := parts[1]
-	if len(description) == 0 {
-		return false
-	}
-
-	return true
+	return len(description) != 0
 }

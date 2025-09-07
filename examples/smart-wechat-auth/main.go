@@ -21,7 +21,8 @@ type WeChatAuthManager struct {
 // NewWeChatAuthManager 创建微信授权管理器
 func NewWeChatAuthManager(ctx context.Context) (*WeChatAuthManager, error) {
 	// H5授权配置 (微信服务号)
-	h5Provider, err := providers.NewWeChatH5Provider(ctx, oauth.ProviderConfig{
+	h5Provider, err := providers.CreateProvider(ctx, oauth.ProviderConfig{
+		Type:         "wechat-h5",
 		Name:         "wechat-h5",
 		ClientID:     getEnv("WECHAT_H5_APPID", "your-service-account-appid"),
 		ClientSecret: getEnv("WECHAT_H5_SECRET", "your-service-account-secret"),
@@ -36,7 +37,8 @@ func NewWeChatAuthManager(ctx context.Context) (*WeChatAuthManager, error) {
 	}
 
 	// Web授权配置 (微信开放平台)
-	webProvider, err := providers.NewWeChatWebProvider(ctx, oauth.ProviderConfig{
+	webProvider, err := providers.CreateProvider(ctx, oauth.ProviderConfig{
+		Type:         "wechat-web",
 		Name:         "wechat-web",
 		ClientID:     getEnv("WECHAT_WEB_APPID", "your-open-platform-appid"),
 		ClientSecret: getEnv("WECHAT_WEB_SECRET", "your-open-platform-secret"),
@@ -51,8 +53,8 @@ func NewWeChatAuthManager(ctx context.Context) (*WeChatAuthManager, error) {
 	}
 
 	return &WeChatAuthManager{
-		h5Provider:  h5Provider,
-		webProvider: webProvider,
+		h5Provider:  h5Provider.(*providers.WeChatProvider),
+		webProvider: webProvider.(*providers.WeChatProvider),
 	}, nil
 }
 

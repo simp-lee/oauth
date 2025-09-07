@@ -16,8 +16,8 @@ type OIDCProvider struct {
 	*oauth.BaseProvider
 }
 
-// NewOIDCProvider creates a new generic OIDC provider using issuer discovery
-func NewOIDCProvider(ctx context.Context, config oauth.ProviderConfig) (*OIDCProvider, error) {
+// newOIDCProvider creates a new generic OIDC provider using issuer discovery
+func newOIDCProvider(ctx context.Context, config oauth.ProviderConfig) (*OIDCProvider, error) {
 	if config.IssuerURL == "" {
 		return nil, fmt.Errorf("oauth oidc: issuer_url is required")
 	}

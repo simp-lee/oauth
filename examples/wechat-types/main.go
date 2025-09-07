@@ -17,7 +17,8 @@ func main() {
 
 	// 示例1: 微信服务号H5授权 (微信内浏览器)
 	fmt.Println("=== 微信服务号H5授权示例 ===")
-	h5Provider, err := providers.NewWeChatH5Provider(ctx, oauth.ProviderConfig{
+	h5Provider, err := providers.CreateProvider(ctx, oauth.ProviderConfig{
+		Type:         "wechat-h5",
 		ClientID:     os.Getenv("WECHAT_H5_APPID"),  // 服务号AppID
 		ClientSecret: os.Getenv("WECHAT_H5_SECRET"), // 服务号Secret
 		RedirectURL:  "https://yoursite.com/auth/wechat/h5/callback",
@@ -36,7 +37,8 @@ func main() {
 
 	// 示例2: 微信开放平台Web授权 (PC扫码)
 	fmt.Println("\n=== 微信开放平台Web授权示例 ===")
-	webProvider, err := providers.NewWeChatWebProvider(ctx, oauth.ProviderConfig{
+	webProvider, err := providers.CreateProvider(ctx, oauth.ProviderConfig{
+		Type:         "wechat-web",
 		ClientID:     os.Getenv("WECHAT_WEB_APPID"),  // 开放平台AppID
 		ClientSecret: os.Getenv("WECHAT_WEB_SECRET"), // 开放平台Secret
 		RedirectURL:  "https://yoursite.com/auth/wechat/web/callback",
@@ -57,12 +59,12 @@ func main() {
 	fmt.Println("\n=== 注意事项 ===")
 	fmt.Println("从v2开始，不再提供默认的微信授权构造函数")
 	fmt.Println("必须明确选择:")
-	fmt.Println("- NewWeChatH5Provider() 用于微信内浏览器")
-	fmt.Println("- NewWeChatWebProvider() 用于PC端扫码登录")
+	fmt.Println("- CreateProvider(..., Type: 'wechat-h5') 用于微信内浏览器")
+	fmt.Println("- CreateProvider(..., Type: 'wechat-web') 用于PC端扫码登录")
 
 	// 启动HTTP服务器处理回调
 	fmt.Println("\n=== 启动回调服务器 ===")
-	setupCallbackHandlers(h5Provider, webProvider)
+	setupCallbackHandlers(h5Provider.(*providers.WeChatProvider), webProvider.(*providers.WeChatProvider))
 	fmt.Println("服务器启动在 :8080")
 	fmt.Println("H5回调: http://localhost:8080/auth/wechat/h5/callback")
 	fmt.Println("Web回调: http://localhost:8080/auth/wechat/web/callback")

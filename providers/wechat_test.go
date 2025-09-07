@@ -12,14 +12,14 @@ func TestWeChatProviderAuthCodeURLFragment(t *testing.T) {
 	ctx := context.Background()
 
 	t.Run("H5 Provider AuthCodeURL includes #wechat_redirect", func(t *testing.T) {
-		provider, err := NewWeChatH5Provider(ctx, oauth.ProviderConfig{
+		provider, err := newWeChatH5Provider(ctx, oauth.ProviderConfig{
 			Name:         "test-h5",
 			ClientID:     "test-appid",
 			ClientSecret: "test-secret",
 			RedirectURL:  "https://example.com/callback",
 		})
 		if err != nil {
-			t.Fatalf("NewWeChatH5Provider() error = %v", err)
+			t.Fatalf("newWeChatH5Provider() error = %v", err)
 		}
 
 		// Test direct method call
@@ -35,14 +35,14 @@ func TestWeChatProviderAuthCodeURLFragment(t *testing.T) {
 	})
 
 	t.Run("Web Provider AuthCodeURL includes #wechat_redirect", func(t *testing.T) {
-		provider, err := NewWeChatWebProvider(ctx, oauth.ProviderConfig{
+		provider, err := newWeChatWebProvider(ctx, oauth.ProviderConfig{
 			Name:         "test-web",
 			ClientID:     "test-appid",
 			ClientSecret: "test-secret",
 			RedirectURL:  "https://example.com/callback",
 		})
 		if err != nil {
-			t.Fatalf("NewWeChatWebProvider() error = %v", err)
+			t.Fatalf("newWeChatWebProvider() error = %v", err)
 		}
 
 		// Test direct method call
@@ -58,14 +58,14 @@ func TestWeChatProviderAuthCodeURLFragment(t *testing.T) {
 	})
 
 	t.Run("Fragment is not duplicated", func(t *testing.T) {
-		provider, err := NewWeChatH5Provider(ctx, oauth.ProviderConfig{
+		provider, err := newWeChatH5Provider(ctx, oauth.ProviderConfig{
 			Name:         "test-dup",
 			ClientID:     "test-appid",
 			ClientSecret: "test-secret",
 			RedirectURL:  "https://example.com/callback",
 		})
 		if err != nil {
-			t.Fatalf("NewWeChatH5Provider() error = %v", err)
+			t.Fatalf("newWeChatH5Provider() error = %v", err)
 		}
 
 		// Call AuthCodeURL multiple times to ensure fragment is not duplicated

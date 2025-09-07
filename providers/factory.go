@@ -12,15 +12,15 @@ import (
 func CreateProvider(ctx context.Context, config oauth.ProviderConfig) (oauth.Provider, error) {
 	switch strings.ToLower(config.Type) {
 	case "google":
-		return NewGoogleProvider(ctx, config)
+		return newGoogleProvider(ctx, config)
 	case "github":
-		return NewGitHubProvider(ctx, config)
+		return newGitHubProvider(ctx, config)
 	case "oidc":
-		return NewOIDCProvider(ctx, config)
+		return newOIDCProvider(ctx, config)
 	case "wechat-h5":
-		return NewWeChatH5Provider(ctx, config)
+		return newWeChatH5Provider(ctx, config)
 	case "wechat-web":
-		return NewWeChatWebProvider(ctx, config)
+		return newWeChatWebProvider(ctx, config)
 	default:
 		return nil, fmt.Errorf("unsupported provider type: %s (supported: google, github, oidc, wechat-h5, wechat-web)", config.Type)
 	}
