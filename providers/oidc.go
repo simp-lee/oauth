@@ -19,13 +19,13 @@ type OIDCProvider struct {
 // NewOIDCProvider creates a new generic OIDC provider using issuer discovery
 func NewOIDCProvider(ctx context.Context, config oauth.ProviderConfig) (*OIDCProvider, error) {
 	if config.IssuerURL == "" {
-		return nil, fmt.Errorf("issuer_url is required for OIDC provider")
+		return nil, fmt.Errorf("oauth oidc: issuer_url is required")
 	}
 
 	// Discover OIDC endpoints
 	oidcProvider, err := oidc.NewProvider(ctx, config.IssuerURL)
 	if err != nil {
-		return nil, fmt.Errorf("failed to discover OIDC endpoints from %s: %w", config.IssuerURL, err)
+		return nil, fmt.Errorf("oauth oidc: failed to discover endpoints from %s: %w", config.IssuerURL, err)
 	}
 
 	// Create OAuth2 config using discovered endpoints
@@ -73,7 +73,7 @@ func (p *OIDCProvider) FetchUser(ctx context.Context, token *oauth2.Token) (*oau
 		// Validate and parse ID token
 		idToken, err := p.ValidateIDToken(ctx, idTokenRaw)
 		if err != nil {
-			return nil, fmt.Errorf("failed to validate ID token: %w", err)
+			return nil, fmt.Errorf("oauth oidc: failed to validate ID token: %w", err)
 		}
 
 		// Extract standard claims
@@ -90,7 +90,7 @@ func (p *OIDCProvider) FetchUser(ctx context.Context, token *oauth2.Token) (*oau
 		}
 
 		if err := idToken.Claims(&claims); err != nil {
-			return nil, fmt.Errorf("failed to extract claims from ID token: %w", err)
+			return nil, fmt.Errorf("oauth oidc: failed to extract claims from ID token: %w", err)
 		}
 
 		// Map claims to user

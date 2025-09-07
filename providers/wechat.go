@@ -120,10 +120,10 @@ func NewWeChatWebProvider(_ context.Context, config oauth.ProviderConfig) (*WeCh
 func newWeChatProvider(config oauth.ProviderConfig, authType string) (*WeChatProvider, error) {
 	// Validate required fields
 	if config.ClientID == "" {
-		return nil, fmt.Errorf("client_id is required for WeChat provider")
+		return nil, fmt.Errorf("oauth wechat: client_id is required for WeChat provider")
 	}
 	if config.ClientSecret == "" {
-		return nil, fmt.Errorf("client_secret is required for WeChat provider")
+		return nil, fmt.Errorf("oauth wechat: client_secret is required for WeChat provider")
 	}
 
 	// Sanitize language setting
@@ -145,7 +145,7 @@ func newWeChatProvider(config oauth.ProviderConfig, authType string) (*WeChatPro
 			validWebScopes := []string{"snsapi_login"}
 			for _, scope := range scopes {
 				if !slices.Contains(validWebScopes, scope) {
-					return nil, fmt.Errorf("invalid scope '%s' for web authorization, only 'snsapi_login' is supported", scope)
+					return nil, fmt.Errorf("oauth wechat: invalid scope '%s' for web authorization, only 'snsapi_login' is supported", scope)
 				}
 			}
 		} else {
@@ -153,7 +153,7 @@ func newWeChatProvider(config oauth.ProviderConfig, authType string) (*WeChatPro
 			validH5Scopes := []string{"snsapi_base", "snsapi_userinfo"}
 			for _, scope := range scopes {
 				if !slices.Contains(validH5Scopes, scope) {
-					return nil, fmt.Errorf("invalid scope '%s' for H5 authorization, only 'snsapi_base' and 'snsapi_userinfo' are supported", scope)
+					return nil, fmt.Errorf("oauth wechat: invalid scope '%s' for H5 authorization, only 'snsapi_base' and 'snsapi_userinfo' are supported", scope)
 				}
 			}
 		}
@@ -216,7 +216,7 @@ func (p *WeChatProvider) FetchUser(ctx context.Context, token *oauth2.Token) (*o
 	// Extract openid from token
 	openid := extractOpenID(token)
 	if openid == "" {
-		return nil, fmt.Errorf("no openid found in token")
+		return nil, fmt.Errorf("oauth wechat: no openid found in token")
 	}
 
 	// For snsapi_base scope, we can only return basic info with openid
@@ -249,23 +249,23 @@ func (p *WeChatProvider) FetchUser(ctx context.Context, token *oauth2.Token) (*o
 	// Create HTTP request with context (following go-oidc pattern)
 	req, err := http.NewRequest("GET", userInfoURL, nil)
 	if err != nil {
-		return nil, fmt.Errorf("failed to create userinfo request: %w", err)
+		return nil, fmt.Errorf("oauth wechat: failed to create userinfo request: %w", err)
 	}
 
 	// Use context-aware HTTP request (similar to go-oidc's doRequest function)
 	resp, err := doRequest(ctx, req)
 	if err != nil {
-		return nil, fmt.Errorf("failed to get user info: %w", err)
+		return nil, fmt.Errorf("oauth wechat: failed to get user info: %w", err)
 	}
 	defer resp.Body.Close()
 
 	if resp.StatusCode != http.StatusOK {
-		return nil, fmt.Errorf("failed to get user info: %s", resp.Status)
+		return nil, fmt.Errorf("oauth wechat: failed to get user info: %s", resp.Status)
 	}
 
 	body, err := io.ReadAll(resp.Body)
 	if err != nil {
-		return nil, fmt.Errorf("failed to read response: %w", err)
+		return nil, fmt.Errorf("oauth wechat: failed to read response: %w", err)
 	}
 
 	var wechatUser struct {
@@ -283,12 +283,12 @@ func (p *WeChatProvider) FetchUser(ctx context.Context, token *oauth2.Token) (*o
 	}
 
 	if err := json.Unmarshal(body, &wechatUser); err != nil {
-		return nil, fmt.Errorf("failed to unmarshal user info: %w", err)
+		return nil, fmt.Errorf("oauth wechat: failed to unmarshal user info: %w", err)
 	}
 
 	// Check for WeChat API errors
 	if wechatUser.ErrCode != 0 {
-		return nil, fmt.Errorf("wechat api error: %d - %s", wechatUser.ErrCode, wechatUser.ErrMsg)
+		return nil, fmt.Errorf("oauth wechat: api error: %d - %s", wechatUser.ErrCode, wechatUser.ErrMsg)
 	}
 
 	// Build location string (note: according to 2021 announcement, sex and location info may be restricted)
@@ -433,7 +433,7 @@ func (ts *WeChatTokenSource) Token() (*oauth2.Token, error) {
 
 	// 如果 token 无效或即将过期，需要刷新
 	if refreshToken == "" {
-		return nil, fmt.Errorf("token expired and no refresh token available")
+		return nil, fmt.Errorf("oauth wechat: token expired and no refresh token available")
 	}
 
 	// 使用 singleflight 确保同时只有一个刷新操作
@@ -442,7 +442,7 @@ func (ts *WeChatTokenSource) Token() (*oauth2.Token, error) {
 	})
 
 	if err != nil {
-		return nil, fmt.Errorf("failed to refresh WeChat token: %w", err)
+		return nil, fmt.Errorf("oauth wechat: failed to refresh token: %w", err)
 	}
 
 	token := result.(*oauth2.Token)
@@ -461,9 +461,8 @@ func (ts *WeChatTokenSource) Token() (*oauth2.Token, error) {
 	return token, nil
 }
 
-// doRefreshToken 执行实际的 token 刷新操作（内部方法，由 singleflight 调用）
+// doRefreshToken is the internal method to perform the actual token refresh operation (called by singleflight)
 func (ts *WeChatTokenSource) doRefreshToken() (*oauth2.Token, error) {
-	// 再次检查是否需要刷新（可能在等待 singleflight 期间已经被其他 goroutine 刷新了）
 	ts.mu.RLock()
 	if ts.token != nil && ts.token.Valid() && time.Until(ts.token.Expiry) > time.Minute {
 		token := ts.token
@@ -474,19 +473,16 @@ func (ts *WeChatTokenSource) doRefreshToken() (*oauth2.Token, error) {
 	ts.mu.RUnlock()
 
 	if refreshToken == "" {
-		return nil, fmt.Errorf("no refresh token available")
+		return nil, fmt.Errorf("oauth wechat: no refresh token available")
 	}
 
-	// 执行实际的刷新操作
 	refreshedToken, err := ts.refreshWeChatToken(refreshToken, ts.token)
 	if err != nil {
 		return nil, err
 	}
 
-	// 使用写锁更新状态
 	ts.mu.Lock()
 	ts.token = refreshedToken
-	// 更新 refresh token 如果响应中包含新的
 	if refreshedToken.RefreshToken != "" {
 		ts.refreshToken = refreshedToken.RefreshToken
 	}
@@ -497,14 +493,17 @@ func (ts *WeChatTokenSource) doRefreshToken() (*oauth2.Token, error) {
 
 // refreshWeChatToken uses WeChat's specific refresh token endpoint with context timeout control
 func (ts *WeChatTokenSource) refreshWeChatToken(refreshToken string, currentToken *oauth2.Token) (*oauth2.Token, error) {
-	// 选择端点：测试端点优先，否则使用微信的默认端点
+	ctx, cancel := context.WithTimeout(ts.ctx, 30*time.Second)
+	defer cancel()
+
+	// Choose endpoint: test endpoint if set, otherwise use WeChat's default
 	var refreshURL string
 	if ts.refreshEndpoint != "" {
-		// 测试模式：使用配置的端点
+		// Test mode: use configured endpoint
 		refreshURL = fmt.Sprintf("%s?appid=%s&grant_type=refresh_token&refresh_token=%s",
 			ts.refreshEndpoint, ts.config.ClientID, refreshToken)
 	} else {
-		// 生产模式：使用微信的官方端点
+		// Production mode: use WeChat's official endpoint
 		refreshURL = fmt.Sprintf("https://api.weixin.qq.com/sns/oauth2/refresh_token?appid=%s&grant_type=refresh_token&refresh_token=%s",
 			ts.config.ClientID, refreshToken)
 	}
@@ -512,23 +511,23 @@ func (ts *WeChatTokenSource) refreshWeChatToken(refreshToken string, currentToke
 	// Create HTTP request with context (following go-oidc pattern)
 	req, err := http.NewRequest("GET", refreshURL, nil)
 	if err != nil {
-		return nil, fmt.Errorf("failed to create refresh request: %w", err)
+		return nil, fmt.Errorf("oauth wechat: failed to create refresh request: %w", err)
 	}
 
-	// Use context-aware HTTP request (similar to go-oidc's doRequest function)
-	resp, err := doRequest(ts.ctx, req)
+	// Use context-aware HTTP request with explicit timeout control
+	resp, err := doRequest(ctx, req)
 	if err != nil {
-		return nil, fmt.Errorf("failed to call refresh endpoint: %w", err)
+		return nil, fmt.Errorf("oauth wechat: failed to call refresh endpoint: %w", err)
 	}
 	defer resp.Body.Close()
 
 	if resp.StatusCode != http.StatusOK {
-		return nil, fmt.Errorf("refresh request failed with status: %s", resp.Status)
+		return nil, fmt.Errorf("oauth wechat: refresh request failed with status: %s", resp.Status)
 	}
 
 	body, err := io.ReadAll(resp.Body)
 	if err != nil {
-		return nil, fmt.Errorf("failed to read refresh response: %w", err)
+		return nil, fmt.Errorf("oauth wechat: failed to read refresh response: %w", err)
 	}
 
 	var refreshResp struct {
@@ -542,12 +541,12 @@ func (ts *WeChatTokenSource) refreshWeChatToken(refreshToken string, currentToke
 	}
 
 	if err := json.Unmarshal(body, &refreshResp); err != nil {
-		return nil, fmt.Errorf("failed to unmarshal refresh response: %w", err)
+		return nil, fmt.Errorf("oauth wechat: failed to unmarshal refresh response: %w", err)
 	}
 
 	// Check for WeChat API errors
 	if refreshResp.ErrCode != 0 {
-		return nil, fmt.Errorf("wechat refresh api error: %d - %s", refreshResp.ErrCode, refreshResp.ErrMsg)
+		return nil, fmt.Errorf("oauth wechat: refresh api error: %d - %s", refreshResp.ErrCode, refreshResp.ErrMsg)
 	}
 
 	// Create new token

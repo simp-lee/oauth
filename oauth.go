@@ -502,6 +502,9 @@ func (s *Service) RegisterProvider(provider Provider) error {
 	oauth2Config := provider.OAuth2Config()
 	if oauth2Config.RedirectURL == "" {
 		oauth2Config.RedirectURL = s.buildCallbackURL(name)
+	} else {
+		// User provided a custom RedirectURL - validate consistency
+		s.validateRedirectURLConsistency(name, oauth2Config.RedirectURL)
 	}
 
 	s.providers[name] = provider
@@ -726,4 +729,35 @@ func (s *Service) buildCallbackURL(providerName string) string {
 
 	// Build the full URL explicitly to avoid path.Join complications with escaped characters
 	return fmt.Sprintf("%s%s/%s", baseURL, callbackPath, escapedProvider)
+}
+
+// validateRedirectURLConsistency checks if user-provided RedirectURL follows expected patterns
+// and logs warnings for potential configuration issues
+func (s *Service) validateRedirectURLConsistency(providerName, userRedirectURL string) {
+	expectedURL := s.buildCallbackURL(providerName)
+
+	// If URLs match exactly, no issue
+	if userRedirectURL == expectedURL {
+		return
+	}
+
+	// Check if user RedirectURL at least uses the same base domain and callback path
+	expectedBaseURL := s.config.BaseURL
+	if expectedBaseURL == "" {
+		expectedBaseURL = "http://localhost:8080"
+	}
+
+	expectedCallbackPath := s.config.CallbackPath
+	if expectedCallbackPath == "" {
+		expectedCallbackPath = DefaultCallbackPath
+	}
+
+	// Log warning about URL mismatch for debugging
+	if s.config.ErrorHandler != nil {
+		warningMsg := fmt.Sprintf("oauth: provider '%s' uses custom RedirectURL '%s' instead of expected pattern '%s'. Ensure this URL is correctly configured in your OAuth provider settings",
+			providerName, userRedirectURL, expectedURL)
+
+		// Create a non-fatal warning (not an actual error)
+		s.config.ErrorHandler(fmt.Errorf("warning: %s", warningMsg))
+	}
 }

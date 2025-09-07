@@ -15,7 +15,7 @@ Clean, idiomatic OAuth 2.0 for Go. Inspired by [goth](https://github.com/markbat
 - **Token encryption**: AES‑256‑GCM for access/refresh tokens and sensitive extras (optional, configurable)
 - **Configurable sensitive fields**: Customize which extra fields are encrypted for your use case
 - **Pluggable storage**: in‑memory (default) and Redis; easy to add custom stores
-- **Provider registry**: built-in support for Google, GitHub, WeChat, and generic OIDC; extensible for custom providers
+- **Provider registry**: built-in support for Google, GitHub, WeChat, and OIDC; extensible for custom providers
 - **Multiple instances**: Support multiple instances of the same provider type with clear type/name separation
 
 ## Quick Start
@@ -138,14 +138,14 @@ Examples:
 ```go
 type ProviderConfig struct {
     Name         string            // Instance name for registration (e.g., "my-google-auth")  
-    Type         string            // Provider type: "google", "github", "generic-oidc", "oidc" (optional, defaults to Name for backward compatibility)
+    Type         string            // Provider type: "google", "github", "oidc" (optional, defaults to Name for backward compatibility)
     ClientID     string
     ClientSecret string            // optional for PKCE flows (public clients)
     Scopes       []string
     RedirectURL  string            // optional override
     AuthURL      string            // optional override (for non-standard providers)
     TokenURL     string            // optional override
-    IssuerURL    string            // OIDC issuer URL (for generic OIDC providers)
+    IssuerURL    string            // OIDC issuer URL (for OIDC providers)
     Extra        map[string]string // provider-specific extras
 }
 ```
@@ -155,7 +155,7 @@ type ProviderConfig struct {
 Built-in providers:
 - **Google**: Supports OAuth2 and OIDC with automatic endpoint discovery
 - **GitHub**: OAuth2 support with user profile and email fetching  
-- **Generic OIDC**: Automatic endpoint discovery for any OIDC-compliant provider
+- **OIDC**: Automatic endpoint discovery for any OIDC-compliant provider
 - **WeChat**: Multiple authorization types supported (H5, Web, Mobile) with custom refresh token implementation
 
 ### WeChat Authorization Types
@@ -202,7 +202,7 @@ You can register providers programmatically after creating the service:
 // Register a generic OIDC provider programmatically
 provider, err := providers.CreateProvider(ctx, oauth.ProviderConfig{
     Name:      "keycloak",
-    Type:      "generic-oidc", 
+    Type:      "oidc", 
     ClientID:  "client-id",
     ClientSecret: "client-secret",
     IssuerURL: "https://auth.example.com/realms/myrealm",

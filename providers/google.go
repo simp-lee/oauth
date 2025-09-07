@@ -36,7 +36,7 @@ func NewGoogleProvider(ctx context.Context, config oauth.ProviderConfig) (*Googl
 	// Setup OIDC provider
 	oidcProvider, err := oidc.NewProvider(ctx, "https://accounts.google.com")
 	if err != nil {
-		return nil, fmt.Errorf("failed to create Google OIDC provider: %w", err)
+		return nil, fmt.Errorf("oauth google: failed to create OIDC provider: %w", err)
 	}
 
 	// Use instance name from config, auto-generate if not provided
@@ -70,7 +70,7 @@ func (p *GoogleProvider) FetchUser(ctx context.Context, token *oauth2.Token) (*o
 		// Validate and parse ID token
 		idToken, err := p.ValidateIDToken(ctx, idTokenRaw)
 		if err != nil {
-			return nil, fmt.Errorf("failed to validate ID token: %w", err)
+			return nil, fmt.Errorf("oauth google: failed to validate ID token: %w", err)
 		}
 
 		// Extract Google-specific claims from ID token
@@ -86,7 +86,7 @@ func (p *GoogleProvider) FetchUser(ctx context.Context, token *oauth2.Token) (*o
 		}
 
 		if err := idToken.Claims(&claims); err != nil {
-			return nil, fmt.Errorf("failed to extract claims from ID token: %w", err)
+			return nil, fmt.Errorf("oauth google: failed to extract claims from ID token: %w", err)
 		}
 
 		// Map ID token claims to user

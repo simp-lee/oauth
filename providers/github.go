@@ -54,17 +54,17 @@ func (p *GitHubProvider) FetchUser(ctx context.Context, token *oauth2.Token) (*o
 	// Get user info
 	resp, err := client.Get("https://api.github.com/user")
 	if err != nil {
-		return nil, fmt.Errorf("failed to get user info: %w", err)
+		return nil, fmt.Errorf("oauth github: failed to get user info: %w", err)
 	}
 	defer resp.Body.Close()
 
 	if resp.StatusCode != http.StatusOK {
-		return nil, fmt.Errorf("failed to get user info: %s", resp.Status)
+		return nil, fmt.Errorf("oauth github: failed to get user info: %s", resp.Status)
 	}
 
 	body, err := io.ReadAll(resp.Body)
 	if err != nil {
-		return nil, fmt.Errorf("failed to read response: %w", err)
+		return nil, fmt.Errorf("oauth github: failed to read response: %w", err)
 	}
 
 	var githubUser struct {
@@ -77,7 +77,7 @@ func (p *GitHubProvider) FetchUser(ctx context.Context, token *oauth2.Token) (*o
 	}
 
 	if err := json.Unmarshal(body, &githubUser); err != nil {
-		return nil, fmt.Errorf("failed to unmarshal user info: %w", err)
+		return nil, fmt.Errorf("oauth github: failed to unmarshal user info: %w", err)
 	}
 
 	user := &oauth.User{
@@ -121,7 +121,7 @@ func (p *GitHubProvider) fetchPrimaryEmail(ctx context.Context, client *http.Cli
 	defer resp.Body.Close()
 
 	if resp.StatusCode != http.StatusOK {
-		return "", fmt.Errorf("failed to get emails: %s", resp.Status)
+		return "", fmt.Errorf("oauth github: failed to get emails: %s", resp.Status)
 	}
 
 	var emails []struct {
@@ -139,5 +139,5 @@ func (p *GitHubProvider) fetchPrimaryEmail(ctx context.Context, client *http.Cli
 		}
 	}
 
-	return "", fmt.Errorf("no primary email found")
+	return "", fmt.Errorf("oauth github: no primary email found")
 }
