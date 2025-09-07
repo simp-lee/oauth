@@ -58,15 +58,19 @@ type Service struct {
 // Error Handling: Uses the same ErrorHandler as the parent Service to handle non-fatal
 // encryption compatibility issues (e.g., oauth2 library structure changes).
 //
+// Context Management: Respects context timeouts and cancellation for token refresh operations.
+//
 // The encryption implementation safely handles already-encrypted tokens by checking
 // for the "enc:v1:" prefix to avoid double-encryption.
 type EncryptingTokenSource struct {
 	oauth2.TokenSource
 	encryption   TokenEncryption
-	errorHandler func(error) // Optional error handler for non-fatal encryption issues
+	errorHandler func(error)   // Optional error handler for non-fatal encryption issues
+	httpTimeout  time.Duration // Timeout for token refresh operations
 }
 
-// Token returns a token, encrypting sensitive fields after refresh if necessary
+// Token returns a token, encrypting sensitive fields after refresh if necessary.
+// It respects context timeouts and cancellation from the underlying TokenSource.
 func (ets *EncryptingTokenSource) Token() (*oauth2.Token, error) {
 	token, err := ets.TokenSource.Token()
 	if err != nil {
@@ -232,16 +236,30 @@ func NewService(config *Config, storage ...sessionstore.Store) (*Service, error)
 	return service, nil
 }
 
-// withHTTPClient injects the service's HTTP client into the context for oauth2 usage.
-func (s *Service) withHTTPClient(ctx context.Context) context.Context {
-	if s.httpClient == nil {
-		return ctx
+// applyContext creates a properly configured context for OAuth operations.
+// This method ensures consistent context handling across all service methods:
+// 1. Applies default timeout if context has no deadline
+// 2. Injects the service's HTTP client for oauth2 operations
+// 3. Returns context and cancel function for proper resource management
+//
+// Usage pattern for all public service methods:
+//
+//	ctx, cancel := s.applyContext(ctx)
+//	defer cancel()
+func (s *Service) applyContext(ctx context.Context) (context.Context, context.CancelFunc) {
+	var cancel context.CancelFunc = func() {} // No-op cancel by default
+
+	// Apply default timeout if context doesn't have a deadline
+	if _, hasDeadline := ctx.Deadline(); !hasDeadline && s.config.HTTPTimeout > 0 {
+		ctx, cancel = context.WithTimeout(ctx, s.config.HTTPTimeout)
 	}
-	// Only inject if not already present
-	if ctx.Value(oauth2.HTTPClient) == nil {
+
+	// Inject HTTP client for oauth2 operations
+	if s.httpClient != nil && ctx.Value(oauth2.HTTPClient) == nil {
 		ctx = context.WithValue(ctx, oauth2.HTTPClient, s.httpClient)
 	}
-	return ctx
+
+	return ctx, cancel
 }
 
 // checkClosed checks if the service has been closed and returns an error if so.
@@ -349,6 +367,10 @@ func (s *Service) CompleteAuth(ctx context.Context, params url.Values) (*User, e
 		return nil, err
 	}
 
+	// Apply consistent context configuration for all OAuth operations
+	ctx, cancel := s.applyContext(ctx)
+	defer cancel()
+
 	// Check for OAuth error parameters first
 	if authErr := params.Get("error"); authErr != "" {
 		errorDesc := params.Get("error_description")
@@ -420,8 +442,7 @@ func (s *Service) CompleteAuth(ctx context.Context, params url.Values) (*User, e
 		}
 	}
 
-	// Exchange code for token
-	ctx = s.withHTTPClient(ctx)
+	// Exchange code for token (context already has timeout and HTTP client configured)
 	oauth2Config := provider.OAuth2Config()
 	token, err := oauth2Config.Exchange(ctx, code, exchangeOptions...)
 	if err != nil {
@@ -486,6 +507,10 @@ func (s *Service) CompleteAuth(ctx context.Context, params url.Values) (*User, e
 
 // RegisterProvider registers a provider with the service.
 func (s *Service) RegisterProvider(provider Provider) error {
+	if provider == nil {
+		return fmt.Errorf("provider cannot be nil")
+	}
+
 	if err := s.checkClosed(); err != nil {
 		return err
 	}
@@ -562,6 +587,10 @@ func (s *Service) GetTokenSource(ctx context.Context, providerName string, token
 		return nil, ErrProviderNotFound
 	}
 
+	// Apply consistent context configuration for token operations
+	ctx, cancel := s.applyContext(ctx)
+	defer cancel()
+
 	// If encryption is enabled, enforce strict decryption of input tokens
 	var tokenForProvider *oauth2.Token = token
 	if s.IsEncryptionEnabled() && token != nil {
@@ -582,6 +611,7 @@ func (s *Service) GetTokenSource(ctx context.Context, providerName string, token
 			TokenSource:  tokenSource,
 			encryption:   s.tokenEncryption,
 			errorHandler: s.errorHandler,
+			httpTimeout:  s.config.HTTPTimeout,
 		}, nil
 	}
 

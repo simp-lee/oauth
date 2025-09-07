@@ -450,6 +450,48 @@ svc, _ := oauth.NewService(config)
 // All providers automatically use the configured HTTP client
 ```
 
+### Context and Timeout Management
+
+The library provides unified and intelligent context management through the `applyContext()` method:
+
+```go
+// All public methods that use contexts follow the same pattern:
+// 1. Apply consistent timeout and HTTP client configuration
+// 2. Proper resource cleanup with defer cancel()
+
+// Option 1: Use request-specific timeout (overrides service default)
+ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+defer cancel()
+user, err := svc.CompleteAuth(ctx, params) // Uses 5s timeout
+
+// Option 2: Use service default timeout
+user, err := svc.CompleteAuth(context.Background(), params) // Uses service HTTPTimeout
+
+// Option 3: No timeout limit (not recommended for production)
+user, err := svc.CompleteAuth(context.TODO(), params)
+```
+
+**Unified Context Processing:**
+- All methods with `context.Context` parameter use `applyContext()` internally
+- Consistent timeout application across all operations
+- Automatic HTTP client injection for oauth2 operations
+- Proper resource management with cancel functions
+
+**Timeout Priority:**
+1. **Request context deadline** (highest priority)
+2. **Service HTTPTimeout** (fallback for contexts without deadline)
+3. **No timeout** (only if both above are unset)
+
+**Methods Using Context:**
+- `CompleteAuth(ctx, params)` - Token exchange and user fetch
+- `GetTokenSource(ctx, provider, token)` - Token refresh operations
+- `BeginAuth(ctx, provider)` - URL generation (no HTTP operations)
+
+**Best Practices:**
+- Set reasonable service-level defaults (e.g., 30s)
+- Use request-specific timeouts for critical operations
+- Always handle timeout errors gracefully
+
 ## API Reference
 
 ### Service
@@ -669,3 +711,11 @@ func gracefulShutdown(svc *oauth.Service) {
 ## License
 
 MIT License. See [LICENSE](LICENSE) for details.
+
+
+
+
+
+
+
+
